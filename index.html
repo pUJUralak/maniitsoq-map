@@ -43,6 +43,27 @@
     gap: 8px;
   }
 
+  #title-area {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  #editor-badge {
+    font-size: 11px;
+    background: #43a047;
+    color: white;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-weight: 700;
+    display: none;
+  }
+  #editor-badge.visible {
+    display: inline-block;
+  }
+
   #mode-switch {
     display: inline-flex;
     background: rgba(255, 255, 255, 0.15);
@@ -139,6 +160,9 @@
     border: 1px solid rgba(0,0,0,0.3);
   }
 
+  .popup-buttons {
+    margin-top: 6px;
+  }
   .popup-buttons button {
     margin: 4px 4px 0 0;
     padding: 6px 10px;
@@ -152,7 +176,10 @@
 <body>
 
 <div id="topbar">
-  <span>Maniitsoq</span>
+  <div id="title-area" onclick="handleTitleTap()" title="Tap 5 times to unlock Master Editor">
+    <span>Maniitsoq</span>
+    <span id="editor-badge">MASTER</span>
+  </div>
   <div id="mode-switch">
     <button id="btn-mode-frequency" class="active" onclick="setMapMode('frequency')">Visit frequency</button>
     <button id="btn-mode-worktype" onclick="setMapMode('worktype')">Inside / Outside</button>
@@ -163,10 +190,78 @@
 <div id="status">Loading buildings…</div>
 <div id="legend"></div>
 
+<!-- Leaflet & Esri-Leaflet -->
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"></script>
 
+<!-- Firebase Compat SDK for Realtime Database -->
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+
 <script>
+  // ---------------------------------------------------------------
+  // MASTER EDITOR SETTINGS (Change your PIN here anytime)
+  // ---------------------------------------------------------------
+  const MASTER_PIN = "1234";
+  const EDITOR_UNLOCK_KEY = "maniitsoq-master-unlocked";
+
+  let isMasterEditor = localStorage.getItem(EDITOR_UNLOCK_KEY) === "true";
+  let titleTapCount = 0;
+  let titleTapTimer = null;
+
+  function updateEditorBadge() {
+    const badge = document.getElementById("editor-badge");
+    badge.classList.toggle("visible", isMasterEditor);
+  }
+  updateEditorBadge();
+
+  window.handleTitleTap = function () {
+    titleTapCount++;
+    clearTimeout(titleTapTimer);
+    titleTapTimer = setTimeout(() => { titleTapCount = 0; }, 1500);
+
+    if (titleTapCount >= 5) {
+      titleTapCount = 0;
+      if (isMasterEditor) {
+        if (confirm("Lock Master Editor mode on this device?")) {
+          isMasterEditor = false;
+          localStorage.removeItem(EDITOR_UNLOCK_KEY);
+          updateEditorBadge();
+          refreshOpenPopup();
+        }
+      } else {
+        const entered = prompt("Enter Master Editor PIN:");
+        if (entered === MASTER_PIN) {
+          isMasterEditor = true;
+          localStorage.setItem(EDITOR_UNLOCK_KEY, "true");
+          updateEditorBadge();
+          migrateLocalDataIfCloudEmpty();
+          refreshOpenPopup();
+          alert("Master Editor unlocked! Your changes now sync live to everyone.");
+        } else if (entered !== null) {
+          alert("Incorrect PIN.");
+        }
+      }
+    }
+  };
+
+  // ---------------------------------------------------------------
+  // FIREBASE REALTIME DATABASE INIT
+  // ---------------------------------------------------------------
+  const firebaseConfig = {
+    apiKey: "AIzaSyBMN9TxEha09h7cr6uVG9wUFXUOVMgtgcY",
+    authDomain: "maniitsoq-map.firebaseapp.com",
+    databaseURL: "https://maniitsoq-map-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "maniitsoq-map",
+    storageBucket: "maniitsoq-map.firebasestorage.app",
+    messagingSenderId: "597546580281",
+    appId: "1:597546580281:web:b5e45c9849715a0bd890e8"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+  const rootRef = db.ref("maniitsoq");
+
   // Register Service Worker for PWA install support
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
@@ -176,6 +271,9 @@
     });
   }
 
+  // ---------------------------------------------------------------
+  // MAP SETUP
+  // ---------------------------------------------------------------
   const maniitsoqBounds = L.latLngBounds(
     [65.35, -53.10],
     [65.48, -52.70]
@@ -277,6 +375,9 @@
       });
   }
 
+  // ---------------------------------------------------------------
+  // MODES & LIVE CLOUD STATE
+  // ---------------------------------------------------------------
   const MODES = {
     frequency: {
       title: 'Visit frequency',
@@ -314,27 +415,70 @@
     }
   };
 
-  function loadStorage(key) {
+  function loadLocalStorage(key) {
     try {
       const raw = localStorage.getItem(key);
       return raw ? JSON.parse(raw) : {};
     } catch (err) {
-      console.error('Could not read saved data for ' + key + ', starting fresh.', err);
       return {};
     }
   }
 
-  function saveStorage(key, data) {
-    localStorage.setItem(key, JSON.stringify(data));
-  }
-
   const store = {
-    frequency: loadStorage(MODES.frequency.storageKey),
-    worktype: loadStorage(MODES.worktype.storageKey)
+    frequency: loadLocalStorage(MODES.frequency.storageKey),
+    worktype: loadLocalStorage(MODES.worktype.storageKey)
   };
 
   let currentMode = 'frequency';
   const buildingLayersByKey = {};
+
+  function repaintAllBuildings() {
+    for (const [buildingKey, layer] of Object.entries(buildingLayersByKey)) {
+      layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: 0.85 });
+      if (layer.isPopupOpen()) {
+        layer.setPopupContent(buildPopupHtml(layer.feature, buildingKey));
+      }
+    }
+  }
+
+  function refreshOpenPopup() {
+    for (const [buildingKey, layer] of Object.entries(buildingLayersByKey)) {
+      if (layer.isPopupOpen()) {
+        layer.setPopupContent(buildPopupHtml(layer.feature, buildingKey));
+      }
+    }
+  }
+
+  // Listen for real-time updates from Firebase across all coworkers
+  rootRef.on('value', (snapshot) => {
+    const data = snapshot.val() || {};
+    store.frequency = data.frequency || {};
+    store.worktype = data.worktype || {};
+
+    localStorage.setItem(MODES.frequency.storageKey, JSON.stringify(store.frequency));
+    localStorage.setItem(MODES.worktype.storageKey, JSON.stringify(store.worktype));
+
+    repaintAllBuildings();
+  }, (err) => {
+    console.error("Firebase sync error:", err);
+    statusBox.textContent = "Offline / sync error — showing cached map";
+  });
+
+  function migrateLocalDataIfCloudEmpty() {
+    if (!isMasterEditor) return;
+    rootRef.once('value').then((snap) => {
+      if (!snap.exists()) {
+        const localFreq = loadLocalStorage(MODES.frequency.storageKey);
+        const localWork = loadLocalStorage(MODES.worktype.storageKey);
+        if (Object.keys(localFreq).length > 0 || Object.keys(localWork).length > 0) {
+          rootRef.set({
+            frequency: localFreq,
+            worktype: localWork
+          });
+        }
+      }
+    });
+  }
 
   function colorFor(buildingKey, mode = currentMode) {
     const modeConfig = MODES[mode];
@@ -364,26 +508,23 @@
     document.getElementById('btn-mode-worktype').classList.toggle('active', currentMode === 'worktype');
 
     renderLegend();
-
-    for (const [buildingKey, layer] of Object.entries(buildingLayersByKey)) {
-      layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: 0.85 });
-      if (layer.isPopupOpen()) {
-        layer.setPopupContent(buildPopupHtml(layer.feature, buildingKey));
-      }
-    }
+    repaintAllBuildings();
   };
 
   function setBuildingValue(buildingKey, val, layer) {
-    const modeConfig = MODES[currentMode];
+    if (!isMasterEditor) return;
+
     if (val === null) {
       delete store[currentMode][buildingKey];
     } else {
       store[currentMode][buildingKey] = val;
     }
-    saveStorage(modeConfig.storageKey, store[currentMode]);
-
     layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: 0.85 });
     layer.setPopupContent(buildPopupHtml(layer.feature, buildingKey));
+
+    db.ref(`maniitsoq/${currentMode}/${buildingKey}`).set(val).catch(err => {
+      alert("Failed to save to cloud: " + err.message);
+    });
   }
 
   function getStatusLabel(buildingKey, mode) {
@@ -404,10 +545,14 @@
     const otherStatusText = getStatusLabel(buildingKey, otherMode);
 
     let buttonsHtml = '';
-    for (const [optKey, opt] of Object.entries(modeConfig.options)) {
-      buttonsHtml += '<button onclick="setBuildingValueByKey(\'' + buildingKey + '\', \'' + optKey + '\')">' + opt.buttonText + '</button>';
+    if (isMasterEditor) {
+      buttonsHtml += '<div class="popup-buttons">';
+      for (const [optKey, opt] of Object.entries(modeConfig.options)) {
+        buttonsHtml += '<button onclick="setBuildingValueByKey(\'' + buildingKey + '\', \'' + optKey + '\')">' + opt.buttonText + '</button>';
+      }
+      buttonsHtml += '<button onclick="setBuildingValueByKey(\'' + buildingKey + '\', null)">Clear</button>';
+      buttonsHtml += '</div>';
     }
-    buttonsHtml += '<button onclick="setBuildingValueByKey(\'' + buildingKey + '\', null)">Clear</button>';
 
     return (
       '<strong>B-nr: ' + bNr + '</strong><br>' +
@@ -417,9 +562,7 @@
       '<hr style="margin:4px 0">' +
       '<strong>' + modeConfig.title + ':</strong> ' + currentStatusText + '<br>' +
       '<span style="font-size:11px; color:#555;">(' + MODES[otherMode].title + ': ' + otherStatusText + ')</span>' +
-      '<div class="popup-buttons">' +
-        buttonsHtml +
-      '</div>'
+      buttonsHtml
     );
   }
 
@@ -457,7 +600,7 @@
       const addresses = addressesData.features || [];
 
       statusBox.textContent =
-        buildings.length + ' buildings, ' + addresses.length + ' address points loaded';
+        buildings.length + ' buildings, ' + addresses.length + ' address points loaded (Live Sync)';
 
       if (buildings.length === 0) {
         statusBox.textContent += ' — check console (F12) for details';
