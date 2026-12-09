@@ -213,8 +213,9 @@
     <span id="editor-badge">MASTER</span>
   </div>
   <div id="mode-switch">
-    <button id="btn-mode-frequency" class="active" onclick="setMapMode('frequency')">Trash</button>
-    <button id="btn-mode-worktype" onclick="setMapMode('worktype')">WC</button>
+    <button class="mode-btn active" data-mode="frequency" onclick="setMapMode('frequency')">Trash</button>
+    <button class="mode-btn" data-mode="worktype" onclick="setMapMode('worktype')">WC</button>
+    <button class="mode-btn" data-mode="bigtrash" onclick="setMapMode('bigtrash')">Big Trash</button>
   </div>
 </div>
 
@@ -402,6 +403,13 @@
       });
   }
 
+  // ---------------------------------------------------------------
+  // The three independent map modes. Adding a new mode later is just
+  // adding one more entry here, plus one button in the #mode-switch
+  // div above — nothing else needs to change, since colorFor(),
+  // renderLegend(), setMapMode() and buildPopupHtml() all loop over
+  // whatever modes exist instead of assuming there are exactly two.
+  // ---------------------------------------------------------------
   const MODES = {
     frequency: {
       title: 'Visit frequency',
@@ -436,6 +444,23 @@
           buttonText: 'Set: Outside'
         }
       }
+    },
+    bigtrash: {
+      title: 'Big Trash',
+      storageKey: 'maniitsoq-building-bigtrash',
+      unsetColor: '#cfd8dc',
+      options: {
+        once: {
+          color: '#fb8c00',
+          label: 'Once a Week',
+          buttonText: 'Set: Once a Week'
+        },
+        twice: {
+          color: '#8e24aa',
+          label: 'Twice a Week',
+          buttonText: 'Set: Twice a Week'
+        }
+      }
     }
   };
 
@@ -448,10 +473,13 @@
     }
   }
 
-  const store = {
-    frequency: loadLocalStorage(MODES.frequency.storageKey),
-    worktype: loadLocalStorage(MODES.worktype.storageKey)
-  };
+  // One store object per mode, built automatically from whatever modes
+  // are defined in MODES above — e.g. store.frequency, store.worktype,
+  // store.bigtrash.
+  const store = {};
+  Object.keys(MODES).forEach(function (modeKey) {
+    store[modeKey] = loadLocalStorage(MODES[modeKey].storageKey);
+  });
 
   let customHousesData = loadLocalStorage('maniitsoq-custom-houses');
   let currentMode = 'frequency';
@@ -569,12 +597,16 @@
       delete buildingLayersByKey[houseId];
     }
     delete customHousesData[houseId];
-    delete store.frequency[houseId];
-    delete store.worktype[houseId];
+
+    // Clear this house's saved value in EVERY mode, not just the two
+    // that used to be hardcoded here — so Big Trash status (and any
+    // future mode) gets cleaned up too when a custom house is deleted.
+    Object.keys(MODES).forEach(function (modeKey) {
+      delete store[modeKey][houseId];
+      db.ref('maniitsoq/' + modeKey + '/' + houseId).remove();
+    });
 
     db.ref('maniitsoq/customHouses/' + houseId).remove();
-    db.ref('maniitsoq/frequency/' + houseId).remove();
-    db.ref('maniitsoq/worktype/' + houseId).remove();
   };
 
   function repaintAllBuildings() {
@@ -599,11 +631,14 @@
 
   rootRef.on('value', (snapshot) => {
     const data = snapshot.val() || {};
-    store.frequency = data.frequency || {};
-    store.worktype = data.worktype || {};
 
-    localStorage.setItem(MODES.frequency.storageKey, JSON.stringify(store.frequency));
-    localStorage.setItem(MODES.worktype.storageKey, JSON.stringify(store.worktype));
+    // Pull down whatever each mode's data looks like on the server
+    // (frequency, worktype, bigtrash, and any future mode), falling
+    // back to an empty object if that mode has no data yet.
+    Object.keys(MODES).forEach(function (modeKey) {
+      store[modeKey] = data[modeKey] || {};
+      localStorage.setItem(MODES[modeKey].storageKey, JSON.stringify(store[modeKey]));
+    });
 
     syncCustomHouses(data.customHouses || {});
     repaintAllBuildings();
@@ -635,8 +670,12 @@
     if (!MODES[newMode] || newMode === currentMode) return;
     currentMode = newMode;
 
-    document.getElementById('btn-mode-frequency').classList.toggle('active', currentMode === 'frequency');
-    document.getElementById('btn-mode-worktype').classList.toggle('active', currentMode === 'worktype');
+    // Highlight whichever mode button matches the new mode — this works
+    // no matter how many mode buttons exist, instead of checking two
+    // specific button IDs by name.
+    document.querySelectorAll('.mode-btn').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.mode === currentMode);
+    });
 
     renderLegend();
     repaintAllBuildings();
@@ -671,10 +710,15 @@
     const houseNumbersHtml = feature._houseNumbersHtml || '<em>No street address found nearby</em>';
 
     const modeConfig = MODES[currentMode];
-    const otherMode = currentMode === 'frequency' ? 'worktype' : 'frequency';
+    // Show status for every OTHER mode too (not just one specific other
+    // mode), so this keeps working correctly now that there are three
+    // modes instead of two.
+    const otherModeKeys = Object.keys(MODES).filter(function (m) { return m !== currentMode; });
 
     const currentStatusText = getStatusLabel(buildingKey, currentMode);
-    const otherStatusText = getStatusLabel(buildingKey, otherMode);
+    const otherStatusLines = otherModeKeys.map(function (m) {
+      return MODES[m].title + ': ' + getStatusLabel(buildingKey, m);
+    }).join(' &nbsp;|&nbsp; ');
 
     let buttonsHtml = '';
     if (isMasterEditor) {
@@ -696,7 +740,7 @@
       houseNumbersHtml +
       '<hr style="margin:4px 0">' +
       '<strong>' + modeConfig.title + ':</strong> ' + currentStatusText + '<br>' +
-      '<span style="font-size:11px; color:#555;">(' + MODES[otherMode].title + ': ' + otherStatusText + ')</span>' +
+      '<span style="font-size:11px; color:#555;">(' + otherStatusLines + ')</span>' +
       buttonsHtml
     );
   }
