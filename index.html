@@ -96,6 +96,10 @@
     right: 0;
   }
 
+  #map.adding-house {
+    cursor: crosshair !important;
+  }
+
   #status {
     position: absolute;
     bottom: calc(10px + env(safe-area-inset-bottom));
@@ -106,6 +110,30 @@
     border-radius: 6px;
     font-size: 12px;
     box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+  }
+
+  /* Add House floating button (Master Editor only) */
+  #add-house-btn {
+    position: absolute;
+    bottom: calc(48px + env(safe-area-inset-bottom));
+    left: 10px;
+    z-index: 1000;
+    background: #1d3557;
+    color: white;
+    border: 2px solid white;
+    padding: 8px 14px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+    display: none;
+  }
+  #add-house-btn.visible {
+    display: inline-block;
+  }
+  #add-house-btn.active {
+    background: #e53935;
   }
 
   .building-label {
@@ -171,6 +199,11 @@
     font-size: 12px;
     cursor: pointer;
   }
+  .popup-buttons button.delete-btn {
+    background: #ffebee;
+    border-color: #e53935;
+    color: #b71c1c;
+  }
 </style>
 </head>
 <body>
@@ -187,6 +220,7 @@
 </div>
 
 <div id="map"></div>
+<button id="add-house-btn" onclick="toggleAddHouseMode()">+ Add House</button>
 <div id="status">Loading buildings…</div>
 <div id="legend"></div>
 
@@ -195,25 +229,31 @@
 <script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"></script>
 
 <!-- Firebase Compat SDK for Realtime Database -->
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 
 <script>
   // ---------------------------------------------------------------
   // MASTER EDITOR SETTINGS (Change your PIN here anytime)
   // ---------------------------------------------------------------
-  const MASTER_PIN = "9863";
+  const MASTER_PIN = "1234";
   const EDITOR_UNLOCK_KEY = "maniitsoq-master-unlocked";
 
   let isMasterEditor = localStorage.getItem(EDITOR_UNLOCK_KEY) === "true";
+  let isAddingHouse = false;
   let titleTapCount = 0;
   let titleTapTimer = null;
 
-  function updateEditorBadge() {
+  function updateEditorUI() {
     const badge = document.getElementById("editor-badge");
+    const addBtn = document.getElementById("add-house-btn");
     badge.classList.toggle("visible", isMasterEditor);
+    addBtn.classList.toggle("visible", isMasterEditor);
+    if (!isMasterEditor && isAddingHouse) {
+      setAddHouseMode(false);
+    }
   }
-  updateEditorBadge();
+  updateEditorUI();
 
   window.handleTitleTap = function () {
     titleTapCount++;
@@ -226,7 +266,7 @@
         if (confirm("Lock Master Editor mode on this device?")) {
           isMasterEditor = false;
           localStorage.removeItem(EDITOR_UNLOCK_KEY);
-          updateEditorBadge();
+          updateEditorUI();
           refreshOpenPopup();
         }
       } else {
@@ -234,7 +274,7 @@
         if (entered === MASTER_PIN) {
           isMasterEditor = true;
           localStorage.setItem(EDITOR_UNLOCK_KEY, "true");
-          updateEditorBadge();
+          updateEditorUI();
           migrateLocalDataIfCloudEmpty();
           refreshOpenPopup();
           alert("Master Editor unlocked! Your changes now sync live to everyone.");
@@ -243,6 +283,20 @@
         }
       }
     }
+  };
+
+  function setAddHouseMode(active) {
+    isAddingHouse = active;
+    const btn = document.getElementById("add-house-btn");
+    const mapEl = document.getElementById("map");
+    btn.classList.toggle("active", isAddingHouse);
+    btn.textContent = isAddingHouse ? "Tap roof on map (Cancel)" : "+ Add House";
+    mapEl.classList.toggle("adding-house", isAddingHouse);
+  }
+
+  window.toggleAddHouseMode = function () {
+    if (!isMasterEditor) return;
+    setAddHouseMode(!isAddingHouse);
   };
 
   // ---------------------------------------------------------------
@@ -424,13 +478,22 @@
     }
   }
 
+  // Live store synced from Firebase
   const store = {
     frequency: loadLocalStorage(MODES.frequency.storageKey),
-    worktype: loadLocalStorage(MODES.worktype.storageKey)
+    worktype: loadLocalStorage(MODES.worktype.storageKey),
+    customHouses: loadLocalStorage('maniitsoq-custom-houses')
   };
 
   let currentMode = 'frequency';
   const buildingLayersByKey = {};
+  const customHouseLayers = {};
+
+  function escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, m => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[m]));
+  }
 
   function repaintAllBuildings() {
     for (const [buildingKey, layer] of Object.entries(buildingLayersByKey)) {
@@ -449,15 +512,78 @@
     }
   }
 
+  // Render or sync custom added houses from Firebase
+  function syncCustomHouseLayers() {
+    const activeIds = new Set(Object.keys(store.customHouses));
+
+    // Remove deleted custom houses
+    for (const id of Object.keys(customHouseLayers)) {
+      if (!activeIds.has(id)) {
+        map.removeLayer(customHouseLayers[id]);
+        delete customHouseLayers[id];
+        delete buildingLayersByKey[id];
+      }
+    }
+
+    // Add or update custom houses
+    for (const [id, house] of Object.entries(store.customHouses)) {
+      const fakeFeature = {
+        properties: {
+          B_nummer: house.bNr || '',
+          bygningstype: 'Added house'
+        },
+        _isCustom: true,
+        _houseNumbersHtml: house.address
+          ? '&bull; ' + escapeHtml(house.address)
+          : '<em>No street address entered</em>'
+      };
+
+      if (!customHouseLayers[id]) {
+        const marker = L.circleMarker([house.lat, house.lng], {
+          radius: 9,
+          color: '#1d3557',
+          weight: 2,
+          fillColor: colorFor(id, currentMode),
+          fillOpacity: 0.9
+        }).addTo(map);
+
+        marker.feature = fakeFeature;
+        marker.bindPopup(() => buildPopupHtml(marker.feature, id));
+
+        if (house.bNr) {
+          marker.bindTooltip(house.bNr, {
+            permanent: true,
+            direction: 'top',
+            offset: [0, -8],
+            className: 'building-label'
+          });
+        }
+
+        customHouseLayers[id] = marker;
+        buildingLayersByKey[id] = marker;
+      } else {
+        const marker = customHouseLayers[id];
+        marker.feature = fakeFeature;
+        marker.setStyle({ fillColor: colorFor(id, currentMode), fillOpacity: 0.9 });
+        if (marker.isPopupOpen()) {
+          marker.setPopupContent(buildPopupHtml(marker.feature, id));
+        }
+      }
+    }
+  }
+
   // Listen for real-time updates from Firebase across all coworkers
   rootRef.on('value', (snapshot) => {
     const data = snapshot.val() || {};
     store.frequency = data.frequency || {};
     store.worktype = data.worktype || {};
+    store.customHouses = data.customHouses || {};
 
     localStorage.setItem(MODES.frequency.storageKey, JSON.stringify(store.frequency));
     localStorage.setItem(MODES.worktype.storageKey, JSON.stringify(store.worktype));
+    localStorage.setItem('maniitsoq-custom-houses', JSON.stringify(store.customHouses));
 
+    syncCustomHouseLayers();
     repaintAllBuildings();
   }, (err) => {
     console.error("Firebase sync error:", err);
@@ -479,6 +605,59 @@
       }
     });
   }
+
+  // Handle tapping on the aerial photo when "+ Add House" is active
+  map.on('click', function (e) {
+    if (!isMasterEditor || !isAddingHouse) return;
+
+    const bNrInput = prompt("Enter B-nr or house label (optional — leave blank if none):");
+    if (bNrInput === null) {
+      setAddHouseMode(false);
+      return;
+    }
+
+    const addressInput = prompt("Enter street address (optional — leave blank if none):");
+    if (addressInput === null) {
+      setAddHouseMode(false);
+      return;
+    }
+
+    const newId = "custom-" + Date.now();
+    const newHouse = {
+      lat: Number(e.latlng.lat.toFixed(6)),
+      lng: Number(e.latlng.lng.toFixed(6)),
+      bNr: bNrInput.trim(),
+      address: addressInput.trim()
+    };
+
+    setAddHouseMode(false);
+
+    db.ref(`maniitsoq/customHouses/${newId}`).set(newHouse)
+      .then(() => {
+        setTimeout(() => {
+          if (buildingLayersByKey[newId]) {
+            buildingLayersByKey[newId].openPopup();
+          }
+        }, 150);
+      })
+      .catch(err => {
+        alert("Failed to add house: " + err.message);
+      });
+  });
+
+  window.deleteCustomHouseByKey = function (buildingKey) {
+    if (!isMasterEditor) return;
+    if (!confirm("Delete this added house from the map?")) return;
+
+    const updates = {};
+    updates[`maniitsoq/customHouses/${buildingKey}`] = null;
+    updates[`maniitsoq/frequency/${buildingKey}`] = null;
+    updates[`maniitsoq/worktype/${buildingKey}`] = null;
+
+    db.ref().update(updates).catch(err => {
+      alert("Failed to delete house: " + err.message);
+    });
+  };
 
   function colorFor(buildingKey, mode = currentMode) {
     const modeConfig = MODES[mode];
@@ -534,8 +713,8 @@
   }
 
   function buildPopupHtml(feature, buildingKey) {
-    const bNr = feature.properties.B_nummer || '(no B-nr)';
-    const type = feature.properties.bygningstype || '';
+    const bNr = feature.properties.B_nummer ? escapeHtml(feature.properties.B_nummer) : '(no B-nr)';
+    const type = feature.properties.bygningstype ? escapeHtml(feature.properties.bygningstype) : '';
     const houseNumbersHtml = feature._houseNumbersHtml || '<em>No street address found nearby</em>';
 
     const modeConfig = MODES[currentMode];
@@ -548,9 +727,12 @@
     if (isMasterEditor) {
       buttonsHtml += '<div class="popup-buttons">';
       for (const [optKey, opt] of Object.entries(modeConfig.options)) {
-        buttonsHtml += '<button onclick="setBuildingValueByKey(\'' + buildingKey + '\', \'' + optKey + '\')">' + opt.buttonText + '</button>';
+        buttonsHtml += '<button onclick="setBuildingValueByKey('' + buildingKey + '', '' + optKey + '')">' + opt.buttonText + '</button>';
       }
-      buttonsHtml += '<button onclick="setBuildingValueByKey(\'' + buildingKey + '\', null)">Clear</button>';
+      buttonsHtml += '<button onclick="setBuildingValueByKey('' + buildingKey + '', null)">Clear</button>';
+      if (feature._isCustom) {
+        buttonsHtml += '<button class="delete-btn" onclick="deleteCustomHouseByKey('' + buildingKey + '')">Delete House</button>';
+      }
       buttonsHtml += '</div>';
     }
 
@@ -642,6 +824,8 @@
           }
         }
       }).addTo(map);
+
+      syncCustomHouseLayers();
 
       const LABEL_MIN_ZOOM = 16;
       const mapContainer = map.getContainer();
