@@ -2,36 +2,47 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <title>Maniitsoq Map</title>
 
-<!-- Leaflet's CSS (styling for the map) -->
+<!-- PWA Manifest & Theme -->
+<link rel="manifest" href="manifest.json" />
+<meta name="theme-color" content="#1d3557" />
+
+<!-- iOS Home Screen App Settings -->
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Maniitsoq Map" />
+<link rel="apple-touch-icon" href="icon.svg" />
+<link rel="icon" type="image/svg+xml" href="icon.svg" />
+
+<!-- Leaflet's CSS -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 
 <style>
-  /* Make the page fill the whole browser window with no scrollbars */
   html, body {
     margin: 0;
     padding: 0;
     height: 100%;
     font-family: system-ui, Arial, sans-serif;
+    overscroll-behavior: none;
   }
 
-  /* A simple title bar at the top with the mode switch on the right */
   #topbar {
     background: #1d3557;
     color: white;
-    padding: 0 16px;
-    height: 44px;
-    font-size: 18px;
+    padding: 0 12px;
+    padding-top: env(safe-area-inset-top);
+    height: calc(46px + env(safe-area-inset-top));
+    font-size: 16px;
     font-weight: 600;
     display: flex;
     align-items: center;
     justify-content: space-between;
     box-sizing: border-box;
+    gap: 8px;
   }
 
-  /* Mode switcher pill in the top bar */
   #mode-switch {
     display: inline-flex;
     background: rgba(255, 255, 255, 0.15);
@@ -43,41 +54,39 @@
     border: none;
     background: transparent;
     color: rgba(255, 255, 255, 0.85);
-    padding: 4px 10px;
+    padding: 4px 8px;
     border-radius: 4px;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 600;
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
+    white-space: nowrap;
   }
   #mode-switch button.active {
     background: white;
     color: #1d3557;
   }
 
-  /* The map fills all remaining space below the title bar */
   #map {
     position: absolute;
-    top: 44px;
+    top: calc(46px + env(safe-area-inset-top));
     bottom: 0;
     left: 0;
     right: 0;
   }
 
-  /* A small status message, useful while we're learning/debugging */
   #status {
     position: absolute;
-    bottom: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
     left: 10px;
     z-index: 1000;
     background: white;
     padding: 6px 10px;
     border-radius: 6px;
-    font-size: 13px;
+    font-size: 12px;
     box-shadow: 0 1px 4px rgba(0,0,0,0.3);
   }
 
-  /* The permanent number label shown directly on each building. */
   .building-label {
     background: none;
     border: none;
@@ -100,10 +109,9 @@
     display: none;
   }
 
-  /* The always-visible legend, fixed to the top-right corner of the map. */
   #legend {
     position: absolute;
-    top: 54px;
+    top: calc(56px + env(safe-area-inset-top));
     right: 10px;
     z-index: 1000;
     background: white;
@@ -131,10 +139,9 @@
     border: 1px solid rgba(0,0,0,0.3);
   }
 
-  /* Buttons inside the building popup */
   .popup-buttons button {
-    margin: 3px 4px 0 0;
-    padding: 4px 8px;
+    margin: 4px 4px 0 0;
+    padding: 6px 10px;
     border: 1px solid #999;
     border-radius: 4px;
     font-size: 12px;
@@ -145,10 +152,10 @@
 <body>
 
 <div id="topbar">
-  <span>Maniitsoq Buildings</span>
+  <span>Maniitsoq</span>
   <div id="mode-switch">
     <button id="btn-mode-frequency" class="active" onclick="setMapMode('frequency')">Visit frequency</button>
-    <button id="btn-mode-worktype" onclick="setMapMode('worktype')">Work type (Inside / Outside)</button>
+    <button id="btn-mode-worktype" onclick="setMapMode('worktype')">Inside / Outside</button>
   </div>
 </div>
 
@@ -156,15 +163,19 @@
 <div id="status">Loading buildings…</div>
 <div id="legend"></div>
 
-<!-- Leaflet's JavaScript library -->
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<!-- Esri-Leaflet -->
 <script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"></script>
 
 <script>
-  // ---------------------------------------------------------------
-  // STEP 1: Create the map, centered on Maniitsoq, Greenland
-  // ---------------------------------------------------------------
+  // Register Service Worker for PWA install support
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(err => {
+        console.warn('Service worker registration failed:', err);
+      });
+    });
+  }
+
   const maniitsoqBounds = L.latLngBounds(
     [65.35, -53.10],
     [65.48, -52.70]
@@ -187,9 +198,6 @@
 
   const statusBox = document.getElementById('status');
 
-  // ---------------------------------------------------------------
-  // STEP 2: Query URLs for buildings and street addresses
-  // ---------------------------------------------------------------
   const bbox = {
     west: -53.05,
     south: 65.37,
@@ -224,9 +232,6 @@
     'https://kort.nunagis.gl/refserver/rest/services/Grunddataregistre/Adresseregister_offentlig/MapServer/0/query'
   );
 
-  // ---------------------------------------------------------------
-  // Geometry helpers for matching street addresses to buildings
-  // ---------------------------------------------------------------
   function distanceInMeters(lat1, lon1, lat2, lon2) {
     const R = 6371000;
     const toRad = deg => deg * Math.PI / 180;
@@ -272,9 +277,6 @@
       });
   }
 
-  // ---------------------------------------------------------------
-  // STEP 3: Dual-mode configuration & independent localStorage
-  // ---------------------------------------------------------------
   const MODES = {
     frequency: {
       title: 'Visit frequency',
@@ -326,7 +328,6 @@
     localStorage.setItem(key, JSON.stringify(data));
   }
 
-  // Independent memory stores for each mode
   const store = {
     frequency: loadStorage(MODES.frequency.storageKey),
     worktype: loadStorage(MODES.worktype.storageKey)
@@ -355,8 +356,6 @@
     legendEl.innerHTML = html;
   }
 
-  // Switch between 'frequency' and 'worktype', updating buttons, legend,
-  // building fill colors, and any open popup.
   window.setMapMode = function (newMode) {
     if (!MODES[newMode] || newMode === currentMode) return;
     currentMode = newMode;
@@ -417,7 +416,7 @@
       houseNumbersHtml +
       '<hr style="margin:4px 0">' +
       '<strong>' + modeConfig.title + ':</strong> ' + currentStatusText + '<br>' +
-      '<span style="color:#555;font-size:12px;">(' + MODES[otherMode].title + ': ' + otherStatusText + ')</span>' +
+      '<span style="font-size:11px; color:#555;">(' + MODES[otherMode].title + ': ' + otherStatusText + ')</span>' +
       '<div class="popup-buttons">' +
         buttonsHtml +
       '</div>'
@@ -431,14 +430,9 @@
     }
   };
 
-  // Render initial legend on load
   renderLegend();
 
-  // ---------------------------------------------------------------
-  // Fetch data and render building polygons
-  // ---------------------------------------------------------------
   function fetchLayer(url, label) {
-    console.log('Requesting ' + label + ' from:', url);
     return fetch(url)
       .then(async response => {
         if (!response.ok) {
@@ -466,7 +460,7 @@
         buildings.length + ' buildings, ' + addresses.length + ' address points loaded';
 
       if (buildings.length === 0) {
-        statusBox.textContent += ' — check the browser console (F12) for details';
+        statusBox.textContent += ' — check console (F12) for details';
       }
 
       function getBuildingKey(feature) {
@@ -494,7 +488,6 @@
 
           buildingLayersByKey[buildingKey] = layer;
 
-          // Use a function so opening a popup always reflects the active mode
           layer.bindPopup(() => buildPopupHtml(feature, buildingKey));
 
           if (feature.properties.B_nummer) {
