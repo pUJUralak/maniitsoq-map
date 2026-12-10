@@ -1,4 +1,4 @@
-const APP_CACHE = 'maniitsoq-app-v9';
+const APP_CACHE = 'maniitsoq-app-v10';
 const NUNAGIS_CACHE = 'maniitsoq-nunagis-v4';
 
 const UNPKG = 'https://unpkg.com';
