@@ -563,15 +563,14 @@
     maxBoundsViscosity: 1.0
   });
 
-  // --- Standard XYZ Tile Layers ---
-  const nunagisTekniskLayer = L.tileLayer(
-    'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/tile/{z}/{y}/{x}',
-    {
-      maxZoom: 19,
-      maxNativeZoom: 18,
-      attribution: '&copy; SDFI Asiaq &mdash; Greenland Survey'
-    }
-  );
+  // --- Map Background Layers ---
+  // Note: NunaGIS TekniskGrundkort does not have pre-baked /tile/ caches, so it uses
+  // L.esri.dynamicMapLayer (which our Service Worker caches using rounded bounding boxes!).
+  // Byortofotos DOES have pre-baked /tile/ caches, so it uses fast L.tileLayer.
+  const nunagisTekniskLayer = L.esri.dynamicMapLayer({
+    url: 'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer',
+    attribution: '&copy; SDFI Asiaq &mdash; Greenland Survey'
+  });
 
   const nunagisAerialLayer = L.tileLayer(
     'https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/tile/{z}/{y}/{x}',
@@ -650,7 +649,9 @@
       syncCustomHouses(data.customHouses || {});
 
       await loadAllBuildingsAndAddresses(true);
-      BASEMAPS[currentBasemap].redraw();
+      if (typeof BASEMAPS[currentBasemap].redraw === 'function') {
+        BASEMAPS[currentBasemap].redraw();
+      }
 
       if (btn) {
         btn.classList.add('ready');
@@ -668,7 +669,7 @@
     }
   };
 
-  // --- Standard Web Mercator XYZ Tile Math for Pre-Caching Maniitsoq ---
+  // --- Standard Web Mercator XYZ Tile Math for Pre-Caching Aerial Tiles ---
   function lonToTileX(lon, zoom) {
     return Math.floor(((lon + 180) / 360) * Math.pow(2, zoom));
   }
@@ -681,7 +682,7 @@
     );
   }
 
-  function buildManiitsoqTileUrls() {
+  function buildManiitsoqAerialTileUrls() {
     const town = {
       west: -52.930,
       south: 65.404,
@@ -700,9 +701,6 @@
 
       for (let x = minX; x <= maxX; x++) {
         for (let y = minY; y <= maxY; y++) {
-          urls.push(
-            `https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/tile/${z}/${y}/${x}`
-          );
           urls.push(
             `https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/tile/${z}/${y}/${x}`
           );
@@ -726,6 +724,7 @@
     btn.textContent = 'Saving…';
 
     try {
+      // 1. Save latest buildings & addresses GeoJSON to localStorage
       const [bRes, aRes] = await Promise.all([
         fetch(buildingsUrl),
         fetch(addressesUrl)
@@ -739,8 +738,9 @@
         localStorage.setItem(OFFLINE_ADDRESSES_CACHE_KEY, JSON.stringify(aJson));
       }
 
-      const tileUrls = buildManiitsoqTileUrls();
-      const cache = await caches.open('maniitsoq-nunagis-v2');
+      // 2. Download all Aerial XYZ tiles for Maniitsoq (Zoom 13 to 17)
+      const tileUrls = buildManiitsoqAerialTileUrls();
+      const cache = await caches.open('maniitsoq-nunagis-v3');
       let done = 0;
       const BATCH_SIZE = 10;
 

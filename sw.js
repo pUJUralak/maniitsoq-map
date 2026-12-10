@@ -1,5 +1,5 @@
-const APP_CACHE = 'maniitsoq-app-v6';
-const NUNAGIS_CACHE = 'maniitsoq-nunagis-v2';
+const APP_CACHE = 'maniitsoq-app-v7';
+const NUNAGIS_CACHE = 'maniitsoq-nunagis-v3';
 
 const APP_SHELL_FILES = [
   './',
@@ -47,10 +47,10 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // 1. NunaGIS Tiles & GeoJSON: Cache-First for static map tiles, Network-First for queries
+  // 1. NunaGIS Tiles, MapServer Exports & GeoJSON
   if (url.hostname.includes('nunagis.gl')) {
-    const isMapTile = url.pathname.includes('/tile/');
-    if (isMapTile) {
+    const isStaticTile = url.pathname.includes('/tile/');
+    if (isStaticTile) {
       event.respondWith(
         caches.open(NUNAGIS_CACHE).then((cache) => {
           return cache.match(req).then((cachedTile) => {
@@ -74,7 +74,20 @@ self.addEventListener('fetch', (event) => {
             }
             return networkRes;
           })
-          .catch(() => caches.open(NUNAGIS_CACHE).then((cache) => cache.match(req)))
+          .catch(() => {
+            return caches.open(NUNAGIS_CACHE).then(async (cache) => {
+              const exact = await cache.match(req);
+              if (exact) return exact;
+              // Fallback for dynamic MapServer/export requests when offline:
+              // return the closest cached export image from the same service
+              if (url.pathname.includes('/export')) {
+                const keys = await cache.keys();
+                const exportMatch = keys.find((k) => k.url.includes(url.pathname));
+                if (exportMatch) return cache.match(exportMatch);
+              }
+              return Response.error();
+            });
+          })
       );
     }
     return;
