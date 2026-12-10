@@ -588,10 +588,11 @@
     return `${MAP_EXPORT_URL}?bbox=${bbox}&bboxSR=3857&imageSR=3857&size=256,256&dpi=96&format=png32&transparent=true&f=image`;
   }
 
-  function createNunaGisGridLayer(type, attribution) {
+   function createNunaGisGridLayer(type, attribution) {
     const LayerClass = L.GridLayer.extend({
       createTile: function (coords, done) {
         const img = document.createElement('img');
+        img.crossOrigin = 'anonymous';
         img.alt = '';
         img.setAttribute('role', 'presentation');
         img.onload = () => done(null, img);
@@ -601,12 +602,14 @@
       }
     });
     return new LayerClass({
-      minZoom: 12,
+      minZoom: 10,
       maxZoom: 21,
+      minNativeZoom: 14,
       maxNativeZoom: 18,
       attribution
     });
   }
+
 
   const nunagisTekniskLayer = createNunaGisGridLayer(
     'map',
