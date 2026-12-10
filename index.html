@@ -11,6 +11,7 @@
 
 <!-- iOS Home Screen App Settings -->
 <meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="apple-mobile-web-app-title" content="Maniitsoq Map" />
 <link rel="apple-touch-icon" href="icon.svg" />
@@ -61,6 +62,19 @@
     display: none;
   }
   #editor-badge.visible {
+    display: inline-block;
+  }
+
+  #offline-pill {
+    font-size: 10px;
+    background: #ef6c00;
+    color: white;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-weight: 700;
+    display: none;
+  }
+  #offline-pill.visible {
     display: inline-block;
   }
 
@@ -128,6 +142,31 @@
   #basemap-switch button.active {
     background: #1d3557;
     color: white;
+  }
+
+  #offline-download-btn {
+    position: absolute;
+    top: calc(94px + env(safe-area-inset-top));
+    left: 50px;
+    z-index: 1000;
+    background: rgba(255, 255, 255, 0.95);
+    color: #1d3557;
+    border: 1px solid rgba(29, 53, 87, 0.25);
+    padding: 5px 9px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+  }
+  #offline-download-btn.ready {
+    background: #e8f5e9;
+    color: #2e7d32;
+    border-color: #a5d6a7;
+  }
+  #offline-download-btn:disabled {
+    opacity: 0.75;
+    cursor: wait;
   }
 
   #add-house-controls {
@@ -305,6 +344,7 @@
   <div id="title-area" onclick="handleTitleTap()" title="Tap 5 times to unlock Master Editor">
     <span>Maniitsoq</span>
     <span id="editor-badge">MASTER</span>
+    <span id="offline-pill">OFFLINE</span>
   </div>
   <div id="mode-switch">
     <button class="mode-btn active" data-mode="frequency" onclick="setMapMode('frequency')">Trash</button>
@@ -319,6 +359,7 @@
   <button class="basemap-btn active" data-basemap="teknisk" onclick="setBasemap('teknisk')">Map</button>
   <button class="basemap-btn" data-basemap="aerial" onclick="setBasemap('aerial')">Aerial</button>
 </div>
+<button id="offline-download-btn" onclick="downloadOfflineMap()">Save Offline Map</button>
 
 <div id="add-house-controls">
   <button id="add-house-btn" class="draw-btn" onclick="startAddHouseMode()">+ Add House</button>
@@ -343,6 +384,9 @@
   const MASTER_PIN = "9863";
   const EDITOR_UNLOCK_KEY = "maniitsoq-master-unlocked";
   const BASEMAP_PREF_KEY = "maniitsoq-basemap";
+  const OFFLINE_BUILDINGS_CACHE_KEY = "maniitsoq-cached-buildings-geojson";
+  const OFFLINE_ADDRESSES_CACHE_KEY = "maniitsoq-cached-addresses-geojson";
+  const OFFLINE_PENDING_QUEUE_KEY = "maniitsoq-pending-firebase-writes";
 
   let isMasterEditor = localStorage.getItem(EDITOR_UNLOCK_KEY) === "true";
   let isAddingHouse = false;
@@ -361,6 +405,19 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
   }
+
+  function updateOnlineStatusUI() {
+    const offlinePill = document.getElementById("offline-pill");
+    if (offlinePill) {
+      offlinePill.classList.toggle("visible", !navigator.onLine);
+    }
+  }
+  window.addEventListener("online", () => {
+    updateOnlineStatusUI();
+    flushPendingFirebaseWrites();
+  });
+  window.addEventListener("offline", updateOnlineStatusUI);
+  updateOnlineStatusUI();
 
   function updateEditorUI() {
     document.getElementById("editor-badge").classList.toggle("visible", isMasterEditor);
@@ -415,9 +472,63 @@
   const db = firebase.database();
   const rootRef = db.ref("maniitsoq");
 
+  // --- Offline Write Queue so edits made offline persist even if app restarts ---
+  function loadPendingWrites() {
+    try {
+      const raw = localStorage.getItem(OFFLINE_PENDING_QUEUE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function savePendingWrites(queue) {
+    try {
+      localStorage.setItem(OFFLINE_PENDING_QUEUE_KEY, JSON.stringify(queue));
+    } catch (e) {
+      console.warn("Could not save pending writes:", e);
+    }
+  }
+
+  function writeToFirebaseWithOfflineQueue(path, value) {
+    const queue = loadPendingWrites();
+    queue[path] = { value: value, ts: Date.now() };
+    savePendingWrites(queue);
+
+    if (navigator.onLine) {
+      db.ref(path).set(value).then(() => {
+        const latestQueue = loadPendingWrites();
+        delete latestQueue[path];
+        savePendingWrites(latestQueue);
+      }).catch(err => {
+        console.warn("Firebase write queued for later sync:", err.message);
+      });
+    }
+  }
+
+  function flushPendingFirebaseWrites() {
+    if (!navigator.onLine) return;
+    const queue = loadPendingWrites();
+    const paths = Object.keys(queue);
+    if (paths.length === 0) return;
+
+    paths.forEach(path => {
+      const item = queue[path];
+      db.ref(path).set(item.value).then(() => {
+        const latestQueue = loadPendingWrites();
+        if (latestQueue[path] && latestQueue[path].ts === item.ts) {
+          delete latestQueue[path];
+          savePendingWrites(latestQueue);
+        }
+      }).catch(() => {});
+    });
+  }
+
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(err => {
+      navigator.serviceWorker.register('./sw.js').then(() => {
+        flushPendingFirebaseWrites();
+      }).catch(err => {
         console.warn('Service worker registration failed:', err);
       });
     });
@@ -471,6 +582,92 @@
     document.querySelectorAll('.basemap-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.basemap === currentBasemap);
     });
+  };
+
+  // --- One-Tap Offline Map Pre-Downloader for Maniitsoq Town ---
+  window.downloadOfflineMap = async function () {
+    const btn = document.getElementById('offline-download-btn');
+    if (!navigator.onLine) {
+      alert('You are currently offline. Connect to internet first to download the offline map.');
+      return;
+    }
+
+    btn.disabled = true;
+    btn.classList.remove('ready');
+    btn.textContent = 'Saving offline data…';
+
+    try {
+      // 1. Ensure latest buildings & addresses GeoJSON are saved
+      const [bRes, aRes] = await Promise.all([
+        fetch(buildingsUrl),
+        fetch(addressesUrl)
+      ]);
+      if (bRes.ok) {
+        const bJson = await bRes.json();
+        localStorage.setItem(OFFLINE_BUILDINGS_CACHE_KEY, JSON.stringify(bJson));
+      }
+      if (aRes.ok) {
+        const aJson = await aRes.json();
+        localStorage.setItem(OFFLINE_ADDRESSES_CACHE_KEY, JSON.stringify(aJson));
+      }
+
+      // 2. Pre-cache TekniskGrundkort & Aerial map exports across Maniitsoq town grid
+      const townBounds = {
+        west: -52.935,
+        south: 65.402,
+        east: -52.865,
+        north: 65.432
+      };
+
+      const urlsToCache = [];
+      const gridSteps = [2, 4]; // Overview + Street-level detail grids
+      const imgSize = 512;
+
+      gridSteps.forEach(steps => {
+        const dLon = (townBounds.east - townBounds.west) / steps;
+        const dLat = (townBounds.north - townBounds.south) / steps;
+
+        for (let ix = 0; ix < steps; ix++) {
+          for (let iy = 0; iy < steps; iy++) {
+            const xmin = (townBounds.west + ix * dLon).toFixed(6);
+            const xmax = (townBounds.west + (ix + 1) * dLon).toFixed(6);
+            const ymin = (townBounds.south + iy * dLat).toFixed(6);
+            const ymax = (townBounds.south + (iy + 1) * dLat).toFixed(6);
+            const bboxStr = `${xmin},${ymin},${xmax},${ymax}`;
+
+            // TekniskGrundkort export image
+            urlsToCache.push(
+              `https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/export?bbox=${bboxStr}&bboxSR=4326&imageSR=4326&size=${imgSize},${imgSize}&format=png32&transparent=true&f=image`
+            );
+            // Aerial photo export image
+            urlsToCache.push(
+              `https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/exportImage?bbox=${bboxStr}&bboxSR=4326&imageSR=4326&size=${imgSize},${imgSize}&format=jpgpng&f=image`
+            );
+          }
+        }
+      });
+
+      const cache = await caches.open('maniitsoq-nunagis-v1');
+      let done = 0;
+      for (const u of urlsToCache) {
+        try {
+          const resp = await fetch(u);
+          if (resp.ok || resp.type === 'opaque') {
+            await cache.put(u, resp.clone());
+          }
+        } catch (e) {}
+        done++;
+        btn.textContent = `Saving map (${done}/${urlsToCache.length})…`;
+      }
+
+      btn.disabled = false;
+      btn.classList.add('ready');
+      btn.textContent = 'Offline Ready ✓';
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'Save Offline Map';
+      alert('Offline download error: ' + err.message);
+    }
   };
 
   const statusBox = document.getElementById('status');
@@ -826,14 +1023,13 @@
         polygon: coordsToSave
       });
       customHousesData[targetEditId] = updatedObj;
+      localStorage.setItem('maniitsoq-custom-houses', JSON.stringify(customHousesData));
       renderCustomHouse(targetEditId, updatedObj);
       if (customHouseLayers[targetEditId]) {
         customHouseLayers[targetEditId].setStyle({ opacity: 1, fillOpacity: 0.85 });
       }
 
-      db.ref('maniitsoq/customHouses/' + targetEditId + '/polygon').set(coordsToSave).catch(err => {
-        alert('Failed to update roof shape: ' + err.message);
-      });
+      writeToFirebaseWithOfflineQueue('maniitsoq/customHouses/' + targetEditId + '/polygon', coordsToSave);
       return;
     }
 
@@ -851,11 +1047,10 @@
     };
 
     customHousesData[houseId] = houseObj;
+    localStorage.setItem('maniitsoq-custom-houses', JSON.stringify(customHousesData));
     renderCustomHouse(houseId, houseObj);
 
-    db.ref('maniitsoq/customHouses/' + houseId).set(houseObj).catch(err => {
-      alert('Failed to save custom house: ' + err.message);
-    });
+    writeToFirebaseWithOfflineQueue('maniitsoq/customHouses/' + houseId, houseObj);
   };
 
   map.on('click', function (e) {
@@ -956,13 +1151,15 @@
       delete buildingLayersByKey[houseId];
     }
     delete customHousesData[houseId];
+    localStorage.setItem('maniitsoq-custom-houses', JSON.stringify(customHousesData));
 
     Object.keys(MODES).forEach(function (modeKey) {
       delete store[modeKey][houseId];
-      db.ref('maniitsoq/' + modeKey + '/' + houseId).remove();
+      localStorage.setItem(MODES[modeKey].storageKey, JSON.stringify(store[modeKey]));
+      writeToFirebaseWithOfflineQueue('maniitsoq/' + modeKey + '/' + houseId, null);
     });
 
-    db.ref('maniitsoq/customHouses/' + houseId).remove();
+    writeToFirebaseWithOfflineQueue('maniitsoq/customHouses/' + houseId, null);
   };
 
   function repaintAllBuildings() {
@@ -996,7 +1193,7 @@
     syncCustomHouses(data.customHouses || {});
     repaintAllBuildings();
   }, (err) => {
-    console.error("Firebase sync error:", err);
+    console.warn("Firebase offline or sync warning:", err);
   });
 
   function colorFor(buildingKey, mode = currentMode) {
@@ -1039,12 +1236,12 @@
     } else {
       store[currentMode][buildingKey] = val;
     }
+    localStorage.setItem(MODES[currentMode].storageKey, JSON.stringify(store[currentMode]));
+
     layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: 0.85 });
     layer.setPopupContent(buildPopupHtml(layer.feature, buildingKey));
 
-    db.ref('maniitsoq/' + currentMode + '/' + buildingKey).set(val).catch(err => {
-      alert("Failed to save to cloud: " + err.message);
-    });
+    writeToFirebaseWithOfflineQueue('maniitsoq/' + currentMode + '/' + buildingKey, val);
   }
 
   function getStatusLabel(buildingKey, mode) {
@@ -1103,35 +1300,47 @@
 
   renderLegend();
 
-  function fetchLayer(url, label) {
+  function fetchLayerWithOfflineFallback(url, cacheKey, label) {
     return fetch(url)
       .then(async response => {
         if (!response.ok) {
-          const bodyText = await response.text().catch(() => '(no body)');
-          console.error(label + ' request failed with status ' + response.status + ':', bodyText);
-          return { features: [] };
+          throw new Error('HTTP ' + response.status);
         }
-        return response.json();
+        const json = await response.json();
+        if (json && Array.isArray(json.features) && json.features.length > 0) {
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(json));
+          } catch (e) {
+            console.warn('Could not cache ' + label + ' in localStorage:', e);
+          }
+        }
+        return { data: json, fromCache: false };
       })
       .catch(err => {
-        console.error(label + ' request error:', err);
-        return { features: [] };
+        console.warn(label + ' live fetch failed, checking offline cache:', err.message);
+        const cached = loadLocalStorage(cacheKey);
+        if (cached && Array.isArray(cached.features) && cached.features.length > 0) {
+          return { data: cached, fromCache: true };
+        }
+        return { data: { features: [] }, fromCache: false };
       });
   }
 
   Promise.all([
-    fetchLayer(buildingsUrl, 'Buildings'),
-    fetchLayer(addressesUrl, 'Addresses')
+    fetchLayerWithOfflineFallback(buildingsUrl, OFFLINE_BUILDINGS_CACHE_KEY, 'Buildings'),
+    fetchLayerWithOfflineFallback(addressesUrl, OFFLINE_ADDRESSES_CACHE_KEY, 'Addresses')
   ])
-    .then(([buildingsData, addressesData]) => {
-      const buildings = buildingsData.features || [];
-      const addresses = addressesData.features || [];
+    .then(([buildingsRes, addressesRes]) => {
+      const buildings = buildingsRes.data.features || [];
+      const addresses = addressesRes.data.features || [];
+      const isOfflineCache = buildingsRes.fromCache || addressesRes.fromCache;
 
-      statusBox.textContent =
-        buildings.length + ' buildings, ' + addresses.length + ' address points loaded (Live Sync)';
-
-      if (buildings.length === 0) {
-        statusBox.textContent += ' — server unreachable, try refreshing';
+      if (buildings.length > 0) {
+        statusBox.textContent =
+          buildings.length + ' buildings, ' + addresses.length + ' addresses ' +
+          (isOfflineCache ? '(Offline Cache)' : '(Live Sync)');
+      } else {
+        statusBox.textContent = '0 buildings loaded — connect to internet once to cache map';
       }
 
       function getBuildingKey(feature) {
@@ -1139,7 +1348,7 @@
         return bNr ? bNr : ('objid-' + feature.properties.OBJECTID);
       }
 
-      L.geoJSON(buildingsData, {
+      L.geoJSON(buildingsRes.data, {
         style: function (feature) {
           return {
             color: '#333',

@@ -1,8 +1,9 @@
 {
   "name": "Maniitsoq Map",
-  "short_name": "Maniitsoq Map",
-  "description": "Maniitsoq building visit frequency and work type map",
+  "short_name": "Maniitsoq",
+  "description": "Maniitsoq Trash, WC, and Big Trash route map with offline support",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#1d3557",
   "theme_color": "#1d3557",
