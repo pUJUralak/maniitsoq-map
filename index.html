@@ -94,17 +94,57 @@
     bottom: 0;
     left: 0;
     right: 0;
+    background: #d9ecff;
   }
 
   #map.adding-house {
     cursor: crosshair;
   }
 
-  #add-house-btn {
+  #basemap-switch {
+    position: absolute;
+    top: calc(56px + env(safe-area-inset-top));
+    left: 50px;
+    z-index: 1000;
+    display: inline-flex;
+    background: rgba(255, 255, 255, 0.95);
+    border-radius: 6px;
+    padding: 3px;
+    gap: 3px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+  }
+  #basemap-switch button {
+    border: none;
+    background: transparent;
+    color: #1d3557;
+    padding: 5px 9px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+    white-space: nowrap;
+  }
+  #basemap-switch button.active {
+    background: #1d3557;
+    color: white;
+  }
+
+  #add-house-controls {
     position: absolute;
     bottom: calc(46px + env(safe-area-inset-bottom));
     left: 10px;
     z-index: 1000;
+    display: none;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  #add-house-controls.visible {
+    display: flex;
+  }
+
+  .draw-btn {
     background: #1d3557;
     color: white;
     border: 2px solid white;
@@ -114,13 +154,62 @@
     font-weight: 700;
     cursor: pointer;
     box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+  }
+  .draw-btn.cancel {
+    background: #e53935;
+  }
+  .draw-btn.finish {
+    background: #43a047;
+  }
+  .draw-btn.undo {
+    background: #455a64;
+  }
+  .draw-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  #draw-hint {
+    background: rgba(29, 53, 87, 0.92);
+    color: white;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.35);
     display: none;
   }
-  #add-house-btn.visible {
+  #draw-hint.visible {
     display: block;
   }
-  #add-house-btn.active {
+
+  .vertex-handle {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
     background: #e53935;
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+    box-sizing: border-box;
+    cursor: grab;
+  }
+  .vertex-handle.first-vertex {
+    background: #43a047;
+  }
+  .vertex-handle:active {
+    cursor: grabbing;
+    transform: scale(1.15);
+  }
+
+  .midpoint-handle {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.9);
+    border: 2px solid #1d3557;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+    box-sizing: border-box;
+    cursor: pointer;
   }
 
   #status {
@@ -203,6 +292,11 @@
     color: #c62828;
     border-color: #ef9a9a;
   }
+  .popup-buttons button.edit-shape-btn {
+    background: #e3f2fd;
+    color: #1565c0;
+    border-color: #90caf9;
+  }
 </style>
 </head>
 <body>
@@ -220,7 +314,20 @@
 </div>
 
 <div id="map"></div>
-<button id="add-house-btn" onclick="toggleAddHouseMode()">+ Add House</button>
+
+<div id="basemap-switch">
+  <button class="basemap-btn active" data-basemap="teknisk" onclick="setBasemap('teknisk')">Map</button>
+  <button class="basemap-btn" data-basemap="aerial" onclick="setBasemap('aerial')">Aerial</button>
+</div>
+
+<div id="add-house-controls">
+  <button id="add-house-btn" class="draw-btn" onclick="startAddHouseMode()">+ Add House</button>
+  <button id="undo-point-btn" class="draw-btn undo" onclick="undoLastRoofPoint()" style="display:none;">Undo</button>
+  <button id="finish-house-btn" class="draw-btn finish" onclick="finishPolygonEdit()" style="display:none;" disabled>Finish Roof (0)</button>
+  <button id="cancel-house-btn" class="draw-btn cancel" onclick="cancelPolygonEdit()" style="display:none;">Cancel</button>
+  <div id="draw-hint">Tap corners to draw &bull; Drag any handle to adjust</div>
+</div>
+
 <div id="status">Loading buildings…</div>
 <div id="legend"></div>
 
@@ -235,17 +342,31 @@
 <script>
   const MASTER_PIN = "9863";
   const EDITOR_UNLOCK_KEY = "maniitsoq-master-unlocked";
+  const BASEMAP_PREF_KEY = "maniitsoq-basemap";
 
   let isMasterEditor = localStorage.getItem(EDITOR_UNLOCK_KEY) === "true";
   let isAddingHouse = false;
+  let editingExistingHouseId = null;
+  let draftPoints = [];
+  let draftPreviewLayer = null;
+  let draftVertexMarkers = [];
+  let draftMidpointMarkers = [];
   let titleTapCount = 0;
   let titleTapTimer = null;
 
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
   function updateEditorUI() {
     document.getElementById("editor-badge").classList.toggle("visible", isMasterEditor);
-    document.getElementById("add-house-btn").classList.toggle("visible", isMasterEditor);
+    document.getElementById("add-house-controls").classList.toggle("visible", isMasterEditor);
     if (!isMasterEditor && isAddingHouse) {
-      setAddHouseMode(false);
+      cancelPolygonEdit();
     }
   }
   updateEditorUI();
@@ -315,12 +436,42 @@
     maxBoundsViscosity: 1.0
   });
 
+  // --- Background Map Layers (TekniskGrundkort + Aerial Photo) ---
+  const nunagisTekniskLayer = L.esri.dynamicMapLayer({
+    url: 'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer',
+    attribution: '&copy; SDFI Asiaq &mdash; Greenland Survey'
+  });
+
   const nunagisAerialLayer = L.esri.imageMapLayer({
     url: 'https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer',
     attribution: '&copy; Asiaq &mdash; Greenland Survey'
   });
 
-  nunagisAerialLayer.addTo(map);
+  const BASEMAPS = {
+    teknisk: nunagisTekniskLayer,
+    aerial: nunagisAerialLayer
+  };
+
+  let currentBasemap = localStorage.getItem(BASEMAP_PREF_KEY) || 'teknisk';
+  if (!BASEMAPS[currentBasemap]) currentBasemap = 'teknisk';
+
+  BASEMAPS[currentBasemap].addTo(map);
+  document.querySelectorAll('.basemap-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.basemap === currentBasemap);
+  });
+
+  window.setBasemap = function (basemapKey) {
+    if (!BASEMAPS[basemapKey] || basemapKey === currentBasemap) return;
+    map.removeLayer(BASEMAPS[currentBasemap]);
+    currentBasemap = basemapKey;
+    BASEMAPS[currentBasemap].addTo(map);
+    BASEMAPS[currentBasemap].bringToBack();
+    localStorage.setItem(BASEMAP_PREF_KEY, currentBasemap);
+
+    document.querySelectorAll('.basemap-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.basemap === currentBasemap);
+    });
+  };
 
   const statusBox = document.getElementById('status');
 
@@ -403,13 +554,6 @@
       });
   }
 
-  // ---------------------------------------------------------------
-  // The three independent map modes. Adding a new mode later is just
-  // adding one more entry here, plus one button in the #mode-switch
-  // div above — nothing else needs to change, since colorFor(),
-  // renderLegend(), setMapMode() and buildPopupHtml() all loop over
-  // whatever modes exist instead of assuming there are exactly two.
-  // ---------------------------------------------------------------
   const MODES = {
     frequency: {
       title: 'Trash',
@@ -473,9 +617,6 @@
     }
   }
 
-  // One store object per mode, built automatically from whatever modes
-  // are defined in MODES above — e.g. store.frequency, store.worktype,
-  // store.bigtrash.
   const store = {};
   Object.keys(MODES).forEach(function (modeKey) {
     store[modeKey] = loadLocalStorage(MODES[modeKey].storageKey);
@@ -486,23 +627,215 @@
   const buildingLayersByKey = {};
   const customHouseLayers = {};
 
-  function setAddHouseMode(active) {
-    isAddingHouse = active;
-    const btn = document.getElementById('add-house-btn');
-    const mapEl = document.getElementById('map');
-    btn.classList.toggle('active', active);
-    btn.textContent = active ? 'Cancel (Tap roof on map)' : '+ Add House';
-    mapEl.classList.toggle('adding-house', active);
+  // --- Interactive Polygon Drawing & Corner Adjustment ---
+  function clearDraftGraphics() {
+    if (draftPreviewLayer) {
+      map.removeLayer(draftPreviewLayer);
+      draftPreviewLayer = null;
+    }
+    draftVertexMarkers.forEach(m => map.removeLayer(m));
+    draftVertexMarkers = [];
+    draftMidpointMarkers.forEach(m => map.removeLayer(m));
+    draftMidpointMarkers = [];
   }
 
-  window.toggleAddHouseMode = function () {
+  function updateDraftShapeOnly() {
+    if (draftPreviewLayer) {
+      map.removeLayer(draftPreviewLayer);
+      draftPreviewLayer = null;
+    }
+    if (draftPoints.length >= 3) {
+      draftPreviewLayer = L.polygon(draftPoints, {
+        color: '#ffeb3b',
+        weight: 2.5,
+        dashArray: '6, 5',
+        fillColor: '#ffeb3b',
+        fillOpacity: 0.35,
+        interactive: false
+      }).addTo(map);
+    } else if (draftPoints.length === 2) {
+      draftPreviewLayer = L.polyline(draftPoints, {
+        color: '#ffeb3b',
+        weight: 2.5,
+        dashArray: '6, 5',
+        interactive: false
+      }).addTo(map);
+    }
+  }
+
+  function updateDraftGraphics() {
+    clearDraftGraphics();
+    updateDraftShapeOnly();
+
+    draftPoints.forEach((pt, idx) => {
+      const icon = L.divIcon({
+        className: 'vertex-handle' + (idx === 0 ? ' first-vertex' : ''),
+        iconSize: [18, 18],
+        iconAnchor: [9, 9]
+      });
+
+      const marker = L.marker(pt, {
+        icon: icon,
+        draggable: true,
+        zIndexOffset: 1000
+      }).addTo(map);
+
+      marker.on('drag', function (ev) {
+        const pos = ev.target.getLatLng();
+        draftPoints[idx] = [pos.lat, pos.lng];
+        updateDraftShapeOnly();
+        draftMidpointMarkers.forEach(m => map.removeLayer(m));
+        draftMidpointMarkers = [];
+      });
+
+      marker.on('dragend', function () {
+        updateDraftGraphics();
+      });
+
+      marker.on('click', function (ev) {
+        L.DomEvent.stopPropagation(ev);
+        if (draftPoints.length > 3) {
+          draftPoints.splice(idx, 1);
+          updateDraftGraphics();
+        }
+      });
+
+      draftVertexMarkers.push(marker);
+    });
+
+    if (draftPoints.length >= 3) {
+      for (let i = 0; i < draftPoints.length; i++) {
+        const nextIdx = (i + 1) % draftPoints.length;
+        const p1 = draftPoints[i];
+        const p2 = draftPoints[nextIdx];
+        const midLat = (p1[0] + p2[0]) / 2;
+        const midLng = (p1[1] + p2[1]) / 2;
+
+        const midIcon = L.divIcon({
+          className: 'midpoint-handle',
+          iconSize: [13, 13],
+          iconAnchor: [6.5, 6.5]
+        });
+
+        const midMarker = L.marker([midLat, midLng], {
+          icon: midIcon,
+          zIndexOffset: 900
+        }).addTo(map);
+
+        midMarker.on('click', function (ev) {
+          L.DomEvent.stopPropagation(ev);
+          draftPoints.splice(nextIdx, 0, [midLat, midLng]);
+          updateDraftGraphics();
+        });
+
+        draftMidpointMarkers.push(midMarker);
+      }
+    }
+
+    const undoBtn = document.getElementById('undo-point-btn');
+    const finishBtn = document.getElementById('finish-house-btn');
+    undoBtn.style.display = (isAddingHouse && !editingExistingHouseId) ? 'inline-block' : 'none';
+    undoBtn.disabled = draftPoints.length === 0;
+
+    finishBtn.disabled = draftPoints.length < 3;
+    finishBtn.textContent = editingExistingHouseId
+      ? 'Save Shape (' + draftPoints.length + ')'
+      : 'Finish Roof (' + draftPoints.length + ')';
+  }
+
+  function setDrawToolbarState(active) {
+    isAddingHouse = active;
+    document.getElementById('map').classList.toggle('adding-house', active && !editingExistingHouseId);
+    document.getElementById('add-house-btn').style.display = active ? 'none' : 'inline-block';
+    document.getElementById('undo-point-btn').style.display = (active && !editingExistingHouseId) ? 'inline-block' : 'none';
+    document.getElementById('finish-house-btn').style.display = active ? 'inline-block' : 'none';
+    document.getElementById('cancel-house-btn').style.display = active ? 'inline-block' : 'none';
+
+    const hintEl = document.getElementById('draw-hint');
+    if (active) {
+      hintEl.textContent = editingExistingHouseId
+        ? 'Drag red/green corners • Tap white dots to add corners • Tap corner to remove'
+        : 'Tap corners on map • Drag corners to adjust • Tap white dots to split';
+      hintEl.classList.add('visible');
+    } else {
+      hintEl.classList.remove('visible');
+    }
+  }
+
+  window.startAddHouseMode = function () {
     if (!isMasterEditor) return;
-    setAddHouseMode(!isAddingHouse);
+    editingExistingHouseId = null;
+    draftPoints = [];
+    clearDraftGraphics();
+    setDrawToolbarState(true);
+    updateDraftGraphics();
   };
 
-  map.on('click', function (e) {
-    if (!isMasterEditor || !isAddingHouse) return;
-    setAddHouseMode(false);
+  window.editCustomHouseShape = function (houseId) {
+    if (!isMasterEditor) return;
+    const houseObj = customHousesData[houseId];
+    if (!houseObj || !Array.isArray(houseObj.polygon) || houseObj.polygon.length < 3) return;
+
+    map.closePopup();
+    editingExistingHouseId = houseId;
+    draftPoints = houseObj.polygon.map(pt => [pt[0], pt[1]]);
+
+    if (customHouseLayers[houseId]) {
+      customHouseLayers[houseId].setStyle({ fillOpacity: 0.25, opacity: 0.4 });
+    }
+
+    setDrawToolbarState(true);
+    updateDraftGraphics();
+  };
+
+  window.undoLastRoofPoint = function () {
+    if (!isAddingHouse || editingExistingHouseId || draftPoints.length === 0) return;
+    draftPoints.pop();
+    updateDraftGraphics();
+  };
+
+  window.cancelPolygonEdit = function () {
+    const prevEditId = editingExistingHouseId;
+    editingExistingHouseId = null;
+    draftPoints = [];
+    clearDraftGraphics();
+    setDrawToolbarState(false);
+
+    if (prevEditId && customHouseLayers[prevEditId]) {
+      customHouseLayers[prevEditId].setStyle({
+        fillColor: colorFor(prevEditId, currentMode),
+        fillOpacity: 0.85,
+        opacity: 1
+      });
+    }
+  };
+
+  window.finishPolygonEdit = function () {
+    if (!isMasterEditor || !isAddingHouse || draftPoints.length < 3) return;
+
+    const coordsToSave = draftPoints.map(pt => [pt[0], pt[1]]);
+    const targetEditId = editingExistingHouseId;
+
+    editingExistingHouseId = null;
+    draftPoints = [];
+    clearDraftGraphics();
+    setDrawToolbarState(false);
+
+    if (targetEditId && customHousesData[targetEditId]) {
+      const updatedObj = Object.assign({}, customHousesData[targetEditId], {
+        polygon: coordsToSave
+      });
+      customHousesData[targetEditId] = updatedObj;
+      renderCustomHouse(targetEditId, updatedObj);
+      if (customHouseLayers[targetEditId]) {
+        customHouseLayers[targetEditId].setStyle({ opacity: 1, fillOpacity: 0.85 });
+      }
+
+      db.ref('maniitsoq/customHouses/' + targetEditId + '/polygon').set(coordsToSave).catch(err => {
+        alert('Failed to update roof shape: ' + err.message);
+      });
+      return;
+    }
 
     const bNrInput = prompt('Enter B-nr or house name (optional):');
     if (bNrInput === null) return;
@@ -512,8 +845,7 @@
 
     const houseId = 'custom-' + Date.now();
     const houseObj = {
-      lat: e.latlng.lat,
-      lng: e.latlng.lng,
+      polygon: coordsToSave,
       bNr: bNrInput.trim(),
       address: addrInput.trim()
     };
@@ -524,29 +856,52 @@
     db.ref('maniitsoq/customHouses/' + houseId).set(houseObj).catch(err => {
       alert('Failed to save custom house: ' + err.message);
     });
+  };
+
+  map.on('click', function (e) {
+    if (!isMasterEditor || !isAddingHouse || editingExistingHouseId) return;
+    draftPoints.push([e.latlng.lat, e.latlng.lng]);
+    updateDraftGraphics();
   });
 
   function renderCustomHouse(houseId, houseObj) {
+    const safeBNr = escapeHtml(houseObj.bNr || '');
+    const safeAddr = escapeHtml(houseObj.address || '');
+
+    const hasPolygon = Array.isArray(houseObj.polygon) && houseObj.polygon.length >= 3;
+    const hasLegacyPoint = typeof houseObj.lat === 'number' && typeof houseObj.lng === 'number';
+    if (!hasPolygon && !hasLegacyPoint) return;
+
     const fakeFeature = {
       properties: {
-        B_nummer: houseObj.bNr || '',
+        B_nummer: safeBNr,
         bygningstype: 'Custom Added House'
       },
-      _houseNumbersHtml: houseObj.address
-        ? '&bull; ' + houseObj.address
+      _houseNumbersHtml: safeAddr
+        ? '&bull; ' + safeAddr
         : '<em>No street address entered</em>',
-      _isCustom: true
+      _isCustom: true,
+      _hasPolygon: hasPolygon
     };
 
     let layer = customHouseLayers[houseId];
     if (!layer) {
-      layer = L.circleMarker([houseObj.lat, houseObj.lng], {
-        radius: 10,
-        color: '#333',
-        weight: 2,
-        fillColor: colorFor(houseId, currentMode),
-        fillOpacity: 0.9
-      }).addTo(map);
+      if (hasPolygon) {
+        layer = L.polygon(houseObj.polygon, {
+          color: '#333',
+          weight: 1.5,
+          fillColor: colorFor(houseId, currentMode),
+          fillOpacity: 0.85
+        }).addTo(map);
+      } else {
+        layer = L.circleMarker([houseObj.lat, houseObj.lng], {
+          radius: 10,
+          color: '#333',
+          weight: 2,
+          fillColor: colorFor(houseId, currentMode),
+          fillOpacity: 0.9
+        }).addTo(map);
+      }
 
       layer.feature = fakeFeature;
       layer.bindPopup(() => buildPopupHtml(fakeFeature, houseId));
@@ -562,9 +917,13 @@
       customHouseLayers[houseId] = layer;
       buildingLayersByKey[houseId] = layer;
     } else {
-      layer.setLatLng([houseObj.lat, houseObj.lng]);
+      if (hasPolygon && typeof layer.setLatLngs === 'function') {
+        layer.setLatLngs(houseObj.polygon);
+      } else if (hasLegacyPoint && typeof layer.setLatLng === 'function') {
+        layer.setLatLng([houseObj.lat, houseObj.lng]);
+      }
       layer.feature = fakeFeature;
-      layer.setStyle({ fillColor: colorFor(houseId, currentMode), fillOpacity: 0.9 });
+      layer.setStyle({ fillColor: colorFor(houseId, currentMode), fillOpacity: 0.85, opacity: 1 });
     }
   }
 
@@ -581,7 +940,7 @@
     }
 
     for (const [houseId, houseObj] of Object.entries(customHousesData)) {
-      if (houseObj && typeof houseObj.lat === 'number' && typeof houseObj.lng === 'number') {
+      if (houseObj) {
         renderCustomHouse(houseId, houseObj);
       }
     }
@@ -598,9 +957,6 @@
     }
     delete customHousesData[houseId];
 
-    // Clear this house's saved value in EVERY mode, not just the two
-    // that used to be hardcoded here — so Big Trash status (and any
-    // future mode) gets cleaned up too when a custom house is deleted.
     Object.keys(MODES).forEach(function (modeKey) {
       delete store[modeKey][houseId];
       db.ref('maniitsoq/' + modeKey + '/' + houseId).remove();
@@ -611,8 +967,8 @@
 
   function repaintAllBuildings() {
     for (const [buildingKey, layer] of Object.entries(buildingLayersByKey)) {
-      const opacity = layer.feature && layer.feature._isCustom ? 0.9 : 0.85;
-      layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: opacity });
+      if (buildingKey === editingExistingHouseId) continue;
+      layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: 0.85 });
       if (layer.isPopupOpen()) {
         layer.setPopupContent(buildPopupHtml(layer.feature, buildingKey));
       }
@@ -632,9 +988,6 @@
   rootRef.on('value', (snapshot) => {
     const data = snapshot.val() || {};
 
-    // Pull down whatever each mode's data looks like on the server
-    // (frequency, worktype, bigtrash, and any future mode), falling
-    // back to an empty object if that mode has no data yet.
     Object.keys(MODES).forEach(function (modeKey) {
       store[modeKey] = data[modeKey] || {};
       localStorage.setItem(MODES[modeKey].storageKey, JSON.stringify(store[modeKey]));
@@ -670,9 +1023,6 @@
     if (!MODES[newMode] || newMode === currentMode) return;
     currentMode = newMode;
 
-    // Highlight whichever mode button matches the new mode — this works
-    // no matter how many mode buttons exist, instead of checking two
-    // specific button IDs by name.
     document.querySelectorAll('.mode-btn').forEach(function (btn) {
       btn.classList.toggle('active', btn.dataset.mode === currentMode);
     });
@@ -689,8 +1039,7 @@
     } else {
       store[currentMode][buildingKey] = val;
     }
-    const opacity = layer.feature && layer.feature._isCustom ? 0.9 : 0.85;
-    layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: opacity });
+    layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: 0.85 });
     layer.setPopupContent(buildPopupHtml(layer.feature, buildingKey));
 
     db.ref('maniitsoq/' + currentMode + '/' + buildingKey).set(val).catch(err => {
@@ -710,9 +1059,6 @@
     const houseNumbersHtml = feature._houseNumbersHtml || '<em>No street address found nearby</em>';
 
     const modeConfig = MODES[currentMode];
-    // Show status for every OTHER mode too (not just one specific other
-    // mode), so this keeps working correctly now that there are three
-    // modes instead of two.
     const otherModeKeys = Object.keys(MODES).filter(function (m) { return m !== currentMode; });
 
     const currentStatusText = getStatusLabel(buildingKey, currentMode);
@@ -728,6 +1074,9 @@
       }
       buttonsHtml += '<button onclick="setBuildingValueByKey(\'' + buildingKey + '\', null)">Clear</button>';
       if (feature._isCustom) {
+        if (feature._hasPolygon) {
+          buttonsHtml += '<button class="edit-shape-btn" onclick="editCustomHouseShape(\'' + buildingKey + '\')">Edit Roof Shape</button>';
+        }
         buttonsHtml += '<button class="delete-btn" onclick="deleteCustomHouseByKey(\'' + buildingKey + '\')">Delete House</button>';
       }
       buttonsHtml += '</div>';
