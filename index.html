@@ -144,11 +144,17 @@
     color: white;
   }
 
-  #offline-download-btn {
+  #map-actions-row {
     position: absolute;
     top: calc(94px + env(safe-area-inset-top));
     left: 50px;
     z-index: 1000;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .action-pill-btn {
     background: rgba(255, 255, 255, 0.95);
     color: #1d3557;
     border: 1px solid rgba(29, 53, 87, 0.25);
@@ -158,13 +164,17 @@
     font-weight: 700;
     cursor: pointer;
     box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+    white-space: nowrap;
   }
-  #offline-download-btn.ready {
+  .action-pill-btn:active {
+    transform: scale(0.97);
+  }
+  .action-pill-btn.ready {
     background: #e8f5e9;
     color: #2e7d32;
     border-color: #a5d6a7;
   }
-  #offline-download-btn:disabled {
+  .action-pill-btn:disabled {
     opacity: 0.75;
     cursor: wait;
   }
@@ -359,7 +369,10 @@
   <button class="basemap-btn active" data-basemap="teknisk" onclick="setBasemap('teknisk')">Map</button>
   <button class="basemap-btn" data-basemap="aerial" onclick="setBasemap('aerial')">Aerial</button>
 </div>
-<button id="offline-download-btn" onclick="downloadOfflineMap()">Save Offline Map</button>
+<div id="map-actions-row">
+  <button id="refresh-btn" class="action-pill-btn" onclick="refreshAppData()">↻ Refresh</button>
+  <button id="offline-download-btn" class="action-pill-btn" onclick="downloadOfflineMap()">Save Offline</button>
+</div>
 
 <div id="add-house-controls">
   <button id="add-house-btn" class="draw-btn" onclick="startAddHouseMode()">+ Add House</button>
@@ -397,6 +410,7 @@
   let draftMidpointMarkers = [];
   let titleTapCount = 0;
   let titleTapTimer = null;
+  let officialBuildingsLayerGroup = null;
 
   function escapeHtml(str) {
     return String(str)
@@ -526,7 +540,8 @@
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').then(() => {
+      navigator.serviceWorker.register('./sw.js').then((reg) => {
+        reg.update().catch(() => {});
         flushPendingFirebaseWrites();
       }).catch(err => {
         console.warn('Service worker registration failed:', err);
@@ -584,6 +599,69 @@
     });
   };
 
+  // --- Refresh Button Handler (Updates App Code, Firebase Sync & Map Data) ---
+  window.refreshAppData = async function () {
+    const btn = document.getElementById('refresh-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '↻ Refreshing…';
+    }
+
+    if (!navigator.onLine) {
+      statusBox.textContent = 'Offline — showing saved local data';
+      repaintAllBuildings();
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '↻ Refresh';
+      }
+      return;
+    }
+
+    try {
+      // 1. Flush any queued offline edits to Firebase
+      flushPendingFirebaseWrites();
+
+      // 2. Check for updated Service Worker / app files on GitHub Pages
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update();
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            window.location.reload();
+            return;
+          }
+        }
+      }
+
+      // 3. Re-fetch latest Firebase snapshot + NunaGIS buildings & addresses
+      const snap = await rootRef.once('value');
+      const data = snap.val() || {};
+      Object.keys(MODES).forEach(function (modeKey) {
+        store[modeKey] = data[modeKey] || {};
+        localStorage.setItem(MODES[modeKey].storageKey, JSON.stringify(store[modeKey]));
+      });
+      syncCustomHouses(data.customHouses || {});
+
+      await loadAllBuildingsAndAddresses(true);
+      BASEMAPS[currentBasemap].redraw();
+
+      if (btn) {
+        btn.classList.add('ready');
+        btn.textContent = '✓ Updated';
+        setTimeout(() => {
+          btn.classList.remove('ready');
+          btn.textContent = '↻ Refresh';
+        }, 2000);
+      }
+    } catch (err) {
+      console.error('Refresh error:', err);
+      if (btn) btn.textContent = '↻ Refresh';
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
   // --- One-Tap Offline Map Pre-Downloader for Maniitsoq Town ---
   window.downloadOfflineMap = async function () {
     const btn = document.getElementById('offline-download-btn');
@@ -594,10 +672,9 @@
 
     btn.disabled = true;
     btn.classList.remove('ready');
-    btn.textContent = 'Saving offline data…';
+    btn.textContent = 'Saving…';
 
     try {
-      // 1. Ensure latest buildings & addresses GeoJSON are saved
       const [bRes, aRes] = await Promise.all([
         fetch(buildingsUrl),
         fetch(addressesUrl)
@@ -611,7 +688,6 @@
         localStorage.setItem(OFFLINE_ADDRESSES_CACHE_KEY, JSON.stringify(aJson));
       }
 
-      // 2. Pre-cache TekniskGrundkort & Aerial map exports across Maniitsoq town grid
       const townBounds = {
         west: -52.935,
         south: 65.402,
@@ -620,7 +696,7 @@
       };
 
       const urlsToCache = [];
-      const gridSteps = [2, 4]; // Overview + Street-level detail grids
+      const gridSteps = [2, 4];
       const imgSize = 512;
 
       gridSteps.forEach(steps => {
@@ -635,11 +711,9 @@
             const ymax = (townBounds.south + (iy + 1) * dLat).toFixed(6);
             const bboxStr = `${xmin},${ymin},${xmax},${ymax}`;
 
-            // TekniskGrundkort export image
             urlsToCache.push(
               `https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/export?bbox=${bboxStr}&bboxSR=4326&imageSR=4326&size=${imgSize},${imgSize}&format=png32&transparent=true&f=image`
             );
-            // Aerial photo export image
             urlsToCache.push(
               `https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/exportImage?bbox=${bboxStr}&bboxSR=4326&imageSR=4326&size=${imgSize},${imgSize}&format=jpgpng&f=image`
             );
@@ -657,7 +731,7 @@
           }
         } catch (e) {}
         done++;
-        btn.textContent = `Saving map (${done}/${urlsToCache.length})…`;
+        btn.textContent = `Saving (${done}/${urlsToCache.length})…`;
       }
 
       btn.disabled = false;
@@ -665,7 +739,7 @@
       btn.textContent = 'Offline Ready ✓';
     } catch (err) {
       btn.disabled = false;
-      btn.textContent = 'Save Offline Map';
+      btn.textContent = 'Save Offline';
       alert('Offline download error: ' + err.message);
     }
   };
@@ -1300,8 +1374,12 @@
 
   renderLegend();
 
-  function fetchLayerWithOfflineFallback(url, cacheKey, label) {
-    return fetch(url)
+  function fetchLayerWithOfflineFallback(url, cacheKey, label, bypassCache = false) {
+    const fetchUrl = bypassCache
+      ? url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now()
+      : url;
+
+    return fetch(fetchUrl)
       .then(async response => {
         if (!response.ok) {
           throw new Error('HTTP ' + response.status);
@@ -1326,78 +1404,90 @@
       });
   }
 
-  Promise.all([
-    fetchLayerWithOfflineFallback(buildingsUrl, OFFLINE_BUILDINGS_CACHE_KEY, 'Buildings'),
-    fetchLayerWithOfflineFallback(addressesUrl, OFFLINE_ADDRESSES_CACHE_KEY, 'Addresses')
-  ])
-    .then(([buildingsRes, addressesRes]) => {
-      const buildings = buildingsRes.data.features || [];
-      const addresses = addressesRes.data.features || [];
-      const isOfflineCache = buildingsRes.fromCache || addressesRes.fromCache;
+  function loadAllBuildingsAndAddresses(bypassCache = false) {
+    statusBox.textContent = bypassCache ? 'Refreshing buildings…' : 'Loading buildings…';
 
-      if (buildings.length > 0) {
-        statusBox.textContent =
-          buildings.length + ' buildings, ' + addresses.length + ' addresses ' +
-          (isOfflineCache ? '(Offline Cache)' : '(Live Sync)');
-      } else {
-        statusBox.textContent = '0 buildings loaded — connect to internet once to cache map';
-      }
+    return Promise.all([
+      fetchLayerWithOfflineFallback(buildingsUrl, OFFLINE_BUILDINGS_CACHE_KEY, 'Buildings', bypassCache),
+      fetchLayerWithOfflineFallback(addressesUrl, OFFLINE_ADDRESSES_CACHE_KEY, 'Addresses', bypassCache)
+    ])
+      .then(([buildingsRes, addressesRes]) => {
+        const buildings = buildingsRes.data.features || [];
+        const addresses = addressesRes.data.features || [];
+        const isOfflineCache = buildingsRes.fromCache || addressesRes.fromCache;
 
-      function getBuildingKey(feature) {
-        const bNr = feature.properties.B_nummer;
-        return bNr ? bNr : ('objid-' + feature.properties.OBJECTID);
-      }
-
-      L.geoJSON(buildingsRes.data, {
-        style: function (feature) {
-          return {
-            color: '#333',
-            weight: 1,
-            fillColor: colorFor(getBuildingKey(feature), currentMode),
-            fillOpacity: 0.85
-          };
-        },
-        onEachFeature: function (feature, layer) {
-          const buildingKey = getBuildingKey(feature);
-
-          const center = approximateCenter(feature.geometry);
-          const houseNumbers = findHouseNumbersForBuilding(center, addresses);
-          feature._houseNumbersHtml = houseNumbers.length
-            ? houseNumbers.map(h => '&bull; ' + h).join('<br>')
-            : '<em>No street address found nearby</em>';
-
-          buildingLayersByKey[buildingKey] = layer;
-
-          layer.bindPopup(() => buildPopupHtml(feature, buildingKey));
-
-          if (feature.properties.B_nummer) {
-            layer.bindTooltip(feature.properties.B_nummer, {
-              permanent: true,
-              direction: 'center',
-              className: 'building-label'
-            });
-          }
-        }
-      }).addTo(map);
-
-      const LABEL_MIN_ZOOM = 16;
-      const mapContainer = map.getContainer();
-
-      function updateLabelVisibility() {
-        if (map.getZoom() < LABEL_MIN_ZOOM) {
-          mapContainer.classList.add('hide-labels');
+        if (buildings.length > 0) {
+          statusBox.textContent =
+            buildings.length + ' buildings, ' + addresses.length + ' addresses ' +
+            (isOfflineCache ? '(Offline Cache)' : '(Live Sync)');
         } else {
-          mapContainer.classList.remove('hide-labels');
+          statusBox.textContent = '0 buildings loaded — connect to internet once to cache map';
         }
-      }
 
-      map.on('zoomend', updateLabelVisibility);
-      updateLabelVisibility();
-    })
-    .catch(err => {
-      statusBox.textContent = 'Error loading data: ' + err.message;
-      console.error(err);
-    });
+        function getBuildingKey(feature) {
+          const bNr = feature.properties.B_nummer;
+          return bNr ? bNr : ('objid-' + feature.properties.OBJECTID);
+        }
+
+        if (officialBuildingsLayerGroup) {
+          map.removeLayer(officialBuildingsLayerGroup);
+        }
+
+        officialBuildingsLayerGroup = L.geoJSON(buildingsRes.data, {
+          style: function (feature) {
+            return {
+              color: '#333',
+              weight: 1,
+              fillColor: colorFor(getBuildingKey(feature), currentMode),
+              fillOpacity: 0.85
+            };
+          },
+          onEachFeature: function (feature, layer) {
+            const buildingKey = getBuildingKey(feature);
+
+            const center = approximateCenter(feature.geometry);
+            const houseNumbers = findHouseNumbersForBuilding(center, addresses);
+            feature._houseNumbersHtml = houseNumbers.length
+              ? houseNumbers.map(h => '&bull; ' + h).join('<br>')
+              : '<em>No street address found nearby</em>';
+
+            buildingLayersByKey[buildingKey] = layer;
+
+            layer.bindPopup(() => buildPopupHtml(feature, buildingKey));
+
+            if (feature.properties.B_nummer) {
+              layer.bindTooltip(feature.properties.B_nummer, {
+                permanent: true,
+                direction: 'center',
+                className: 'building-label'
+              });
+            }
+          }
+        }).addTo(map);
+
+        repaintAllBuildings();
+      })
+      .catch(err => {
+        statusBox.textContent = 'Error loading data: ' + err.message;
+        console.error(err);
+      });
+  }
+
+  const LABEL_MIN_ZOOM = 16;
+  const mapContainer = map.getContainer();
+
+  function updateLabelVisibility() {
+    if (map.getZoom() < LABEL_MIN_ZOOM) {
+      mapContainer.classList.add('hide-labels');
+    } else {
+      mapContainer.classList.remove('hide-labels');
+    }
+  }
+
+  map.on('zoomend', updateLabelVisibility);
+  updateLabelVisibility();
+
+  loadAllBuildingsAndAddresses(false);
 </script>
 
 </body>

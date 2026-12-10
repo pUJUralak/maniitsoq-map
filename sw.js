@@ -1,4 +1,4 @@
-const APP_CACHE = 'maniitsoq-app-v3';
+const APP_CACHE = 'maniitsoq-app-v4';
 const NUNAGIS_CACHE = 'maniitsoq-nunagis-v1';
 
 const APP_SHELL_FILES = [
@@ -21,6 +21,12 @@ self.addEventListener('install', (event) => {
       );
     }).then(() => self.skipWaiting())
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -59,7 +65,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Same-origin app files & CDN libraries: Network-First for HTML, Cache-First for static assets
+  // 2. Same-origin app files & CDN libraries
   if (url.origin === self.location.origin || url.hostname.includes('unpkg.com') || url.hostname.includes('gstatic.com')) {
     const isHtml = req.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('/');
     if (isHtml) {
