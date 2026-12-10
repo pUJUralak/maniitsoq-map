@@ -486,7 +486,7 @@
   const db = firebase.database();
   const rootRef = db.ref("maniitsoq");
 
-  // --- Offline Write Queue so edits made offline persist even if app restarts ---
+  // --- Offline Write Queue ---
   function loadPendingWrites() {
     try {
       const raw = localStorage.getItem(OFFLINE_PENDING_QUEUE_KEY);
@@ -558,20 +558,30 @@
     center: [65.4167, -52.9000],
     zoom: 15,
     minZoom: 12,
+    maxZoom: 19,
     maxBounds: maniitsoqBounds,
     maxBoundsViscosity: 1.0
   });
 
-  // --- Background Map Layers (TekniskGrundkort + Aerial Photo) ---
-  const nunagisTekniskLayer = L.esri.dynamicMapLayer({
-    url: 'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer',
-    attribution: '&copy; SDFI Asiaq &mdash; Greenland Survey'
-  });
+  // --- Standard XYZ Tile Layers (Cacheable & Re-usable at ANY zoom/pan offline) ---
+  // NunaGIS MapServer & ImageServer both support standard ArcGIS /tile/{z}/{y}/{x} endpoints!
+  const nunagisTekniskLayer = L.tileLayer(
+    'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/tile/{z}/{y}/{x}',
+    {
+      maxZoom: 19,
+      maxNativeZoom: 18,
+      attribution: '&copy; SDFI Asiaq &mdash; Greenland Survey'
+    }
+  );
 
-  const nunagisAerialLayer = L.esri.imageMapLayer({
-    url: 'https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer',
-    attribution: '&copy; Asiaq &mdash; Greenland Survey'
-  });
+  const nunagisAerialLayer = L.tileLayer(
+    'https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/tile/{z}/{y}/{x}',
+    {
+      maxZoom: 19,
+      maxNativeZoom: 18,
+      attribution: '&copy; Asiaq &mdash; Greenland Survey'
+    }
+  );
 
   const BASEMAPS = {
     teknisk: nunagisTekniskLayer,
@@ -599,7 +609,7 @@
     });
   };
 
-  // --- Refresh Button Handler (Updates App Code, Firebase Sync & Map Data) ---
+  // --- Refresh Button Handler ---
   window.refreshAppData = async function () {
     const btn = document.getElementById('refresh-btn');
     if (btn) {
@@ -618,10 +628,8 @@
     }
 
     try {
-      // 1. Flush any queued offline edits to Firebase
       flushPendingFirebaseWrites();
 
-      // 2. Check for updated Service Worker / app files on GitHub Pages
       if ('serviceWorker' in navigator) {
         const reg = await navigator.serviceWorker.getRegistration();
         if (reg) {
@@ -634,7 +642,6 @@
         }
       }
 
-      // 3. Re-fetch latest Firebase snapshot + NunaGIS buildings & addresses
       const snap = await rootRef.once('value');
       const data = snap.val() || {};
       Object.keys(MODES).forEach(function (modeKey) {
@@ -662,7 +669,53 @@
     }
   };
 
-  // --- One-Tap Offline Map Pre-Downloader for Maniitsoq Town ---
+  // --- Standard Web Mercator XYZ Tile Math for Pre-Caching Maniitsoq ---
+  function lonToTileX(lon, zoom) {
+    return Math.floor(((lon + 180) / 360) * Math.pow(2, zoom));
+  }
+
+  function latToTileY(lat, zoom) {
+    const rad = (lat * Math.PI) / 180;
+    return Math.floor(
+      ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) *
+        Math.pow(2, zoom)
+    );
+  }
+
+  function buildManiitsoqTileUrls() {
+    // Tight bounding box covering all of Maniitsoq town & harbor
+    const town = {
+      west: -52.930,
+      south: 65.404,
+      east: -52.870,
+      north: 65.428
+    };
+
+    const zoomLevels = [13, 14, 15, 16, 17];
+    const urls = [];
+
+    zoomLevels.forEach(z => {
+      const minX = lonToTileX(town.west, z);
+      const maxX = lonToTileX(town.east, z);
+      const minY = latToTileY(town.north, z); // Note: Y increases southward
+      const maxY = latToTileY(town.south, z);
+
+      for (let x = minX; x <= maxX; x++) {
+        for (let y = minY; y <= maxY; y++) {
+          urls.push(
+            `https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/tile/${z}/${y}/${x}`
+          );
+          urls.push(
+            `https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/tile/${z}/${y}/${x}`
+          );
+        }
+      }
+    });
+
+    return urls;
+  }
+
+  // --- One-Tap Offline Map Pre-Downloader ---
   window.downloadOfflineMap = async function () {
     const btn = document.getElementById('offline-download-btn');
     if (!navigator.onLine) {
@@ -675,6 +728,7 @@
     btn.textContent = 'Saving…';
 
     try {
+      // 1. Save latest buildings & addresses GeoJSON to localStorage
       const [bRes, aRes] = await Promise.all([
         fetch(buildingsUrl),
         fetch(addressesUrl)
@@ -688,50 +742,29 @@
         localStorage.setItem(OFFLINE_ADDRESSES_CACHE_KEY, JSON.stringify(aJson));
       }
 
-      const townBounds = {
-        west: -52.935,
-        south: 65.402,
-        east: -52.865,
-        north: 65.432
-      };
-
-      const urlsToCache = [];
-      const gridSteps = [2, 4];
-      const imgSize = 512;
-
-      gridSteps.forEach(steps => {
-        const dLon = (townBounds.east - townBounds.west) / steps;
-        const dLat = (townBounds.north - townBounds.south) / steps;
-
-        for (let ix = 0; ix < steps; ix++) {
-          for (let iy = 0; iy < steps; iy++) {
-            const xmin = (townBounds.west + ix * dLon).toFixed(6);
-            const xmax = (townBounds.west + (ix + 1) * dLon).toFixed(6);
-            const ymin = (townBounds.south + iy * dLat).toFixed(6);
-            const ymax = (townBounds.south + (iy + 1) * dLat).toFixed(6);
-            const bboxStr = `${xmin},${ymin},${xmax},${ymax}`;
-
-            urlsToCache.push(
-              `https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/export?bbox=${bboxStr}&bboxSR=4326&imageSR=4326&size=${imgSize},${imgSize}&format=png32&transparent=true&f=image`
-            );
-            urlsToCache.push(
-              `https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/exportImage?bbox=${bboxStr}&bboxSR=4326&imageSR=4326&size=${imgSize},${imgSize}&format=jpgpng&f=image`
-            );
-          }
-        }
-      });
-
-      const cache = await caches.open('maniitsoq-nunagis-v1');
+      // 2. Download all XYZ map tiles for Maniitsoq (Zoom 13 to 17) in parallel batches
+      const tileUrls = buildManiitsoqTileUrls();
+      const cache = await caches.open('maniitsoq-nunagis-v2');
       let done = 0;
-      for (const u of urlsToCache) {
-        try {
-          const resp = await fetch(u);
-          if (resp.ok || resp.type === 'opaque') {
-            await cache.put(u, resp.clone());
-          }
-        } catch (e) {}
-        done++;
-        btn.textContent = `Saving (${done}/${urlsToCache.length})…`;
+      const BATCH_SIZE = 10;
+
+      for (let i = 0; i < tileUrls.length; i += BATCH_SIZE) {
+        const batch = tileUrls.slice(i, i + BATCH_SIZE);
+        await Promise.all(
+          batch.map(async (tileUrl) => {
+            try {
+              const existing = await cache.match(tileUrl);
+              if (!existing) {
+                const resp = await fetch(tileUrl);
+                if (resp.ok || resp.type === 'opaque') {
+                  await cache.put(tileUrl, resp.clone());
+                }
+              }
+            } catch (e) {}
+            done++;
+          })
+        );
+        btn.textContent = `Saving (${done}/${tileUrls.length})…`;
       }
 
       btn.disabled = false;

@@ -1,5 +1,5 @@
-const APP_CACHE = 'maniitsoq-app-v4';
-const NUNAGIS_CACHE = 'maniitsoq-nunagis-v1';
+const APP_CACHE = 'maniitsoq-app-v5';
+const NUNAGIS_CACHE = 'maniitsoq-nunagis-v2';
 
 const APP_SHELL_FILES = [
   './',
@@ -47,21 +47,36 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // 1. NunaGIS map images & GeoJSON queries: Network-First, Cache-Fallback
+  // 1. NunaGIS Tiles & GeoJSON: Cache-First for static map tiles, Network-First for queries
   if (url.hostname.includes('nunagis.gl')) {
-    event.respondWith(
-      fetch(req)
-        .then((networkRes) => {
-          if (networkRes && (networkRes.ok || networkRes.type === 'opaque')) {
-            const copy = networkRes.clone();
-            caches.open(NUNAGIS_CACHE).then((cache) => cache.put(req, copy));
-          }
-          return networkRes;
+    const isMapTile = url.pathname.includes('/tile/');
+    if (isMapTile) {
+      event.respondWith(
+        caches.open(NUNAGIS_CACHE).then((cache) => {
+          return cache.match(req).then((cachedTile) => {
+            if (cachedTile) return cachedTile;
+            return fetch(req).then((networkRes) => {
+              if (networkRes && (networkRes.ok || networkRes.type === 'opaque')) {
+                cache.put(req, networkRes.clone());
+              }
+              return networkRes;
+            });
+          });
         })
-        .catch(() => {
-          return caches.open(NUNAGIS_CACHE).then((cache) => cache.match(req));
-        })
-    );
+      );
+    } else {
+      event.respondWith(
+        fetch(req)
+          .then((networkRes) => {
+            if (networkRes && (networkRes.ok || networkRes.type === 'opaque')) {
+              const copy = networkRes.clone();
+              caches.open(NUNAGIS_CACHE).then((cache) => cache.put(req, copy));
+            }
+            return networkRes;
+          })
+          .catch(() => caches.open(NUNAGIS_CACHE).then((cache) => cache.match(req)))
+      );
+    }
     return;
   }
 
