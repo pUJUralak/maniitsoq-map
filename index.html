@@ -592,11 +592,13 @@
     const LayerClass = L.GridLayer.extend({
       createTile: function (coords, done) {
         const img = document.createElement('img');
-        img.crossOrigin = 'anonymous';
         img.alt = '';
         img.setAttribute('role', 'presentation');
         img.onload = () => done(null, img);
-        img.onerror = () => done(null, img);
+        img.onerror = () => {
+          console.warn('NunaGIS tile failed to load:', img.src);
+          done(new Error('Tile load failed'), img);
+        };
         img.src = getNunaGisTileUrl(type, coords.x, coords.y, coords.z);
         return img;
       }
