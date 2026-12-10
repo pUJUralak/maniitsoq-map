@@ -692,27 +692,30 @@
       east: -52.870,
       north: 65.428
     };
-
-    const zoomLevels = [13, 14, 15, 16, 17];
+    const sw = L.CRS.EPSG3857.project(L.latLng(town.south, town.west));
+    const ne = L.CRS.EPSG3857.project(L.latLng(town.north, town.east));
     const urls = [];
+    const base = 'https://nunagis.gl';
 
-    zoomLevels.forEach(z => {
-      const minX = lonToTileX(town.west, z);
-      const maxX = lonToTileX(town.east, z);
-      const minY = latToTileY(town.north, z);
-      const maxY = latToTileY(town.south, z);
-
-      for (let x = minX; x <= maxX; x++) {
-        for (let y = minY; y <= maxY; y++) {
-          urls.push(
-            `https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/tile/${z}/${y}/${x}`
-          );
+    // Generate 2x2 and 4x4 grid tiles covering Maniitsoq for offline zoom
+    [2, 4].forEach(grid => {
+      const dx = (ne.x - sw.x) / grid;
+      const dy = (ne.y - sw.y) / grid;
+      for (let gx = 0; gx < grid; gx++) {
+        for (let gy = 0; gy < grid; gy++) {
+          const bbox = [
+            (sw.x + gx * dx).toFixed(2),
+            (sw.y + gy * dy).toFixed(2),
+            (sw.x + (gx + 1) * dx).toFixed(2),
+            (sw.y + (gy + 1) * dy).toFixed(2)
+          ].join(',');
+          urls.push(`${base}?bbox=${bbox}&bboxSR=3857&imageSR=3857&size=512,512&format=jpgpng&compressionQuality=85&f=image`);
         }
       }
     });
-
     return urls;
   }
+
 
   // --- One-Tap Offline Map Pre-Downloader ---
   window.downloadOfflineMap = async function () {
