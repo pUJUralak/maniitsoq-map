@@ -1,4 +1,4 @@
-const APP_CACHE = 'maniitsoq-app-v10';
+const APP_CACHE = 'maniitsoq-app-v12';
 const NUNAGIS_CACHE = 'maniitsoq-nunagis-v4';
 
 const UNPKG = 'https://unpkg.com';
@@ -8,7 +8,6 @@ const APP_SHELL_FILES = [
   './',
   './index.html',
   './manifest.json',
-  './icon.png',
   UNPKG + '/leaflet@1.9.4/dist/leaflet.css',
   UNPKG + '/leaflet@1.9.4/dist/leaflet.js',
   UNPKG + '/esri-leaflet@3.0.12/dist/esri-leaflet.js',
