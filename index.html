@@ -1489,13 +1489,29 @@
 
   renderLegend();
 
+  window.onerror = function (msg, src, line) {
+    const s = document.getElementById('status');
+    if (s) s.textContent = 'JS Error (line ' + line + '): ' + msg;
+  };
+
   function fetchLayerWithOfflineFallback(url, cacheKey, label, bypassCache = false) {
+    const cached = loadLocalStorage(cacheKey);
+    const hasCached = cached && Array.isArray(cached.features) && cached.features.length > 0;
+
+    if (!navigator.onLine && hasCached) {
+      return Promise.resolve({ data: cached, fromCache: true });
+    }
+
     const fetchUrl = bypassCache
       ? url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now()
       : url;
 
-    return fetch(fetchUrl)
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+
+    return fetch(fetchUrl, { signal: controller.signal })
       .then(async response => {
+        clearTimeout(timer);
         if (!response.ok) {
           throw new Error('HTTP ' + response.status);
         }
@@ -1510,9 +1526,9 @@
         return { data: json, fromCache: false };
       })
       .catch(err => {
-        console.warn(label + ' live fetch failed, checking offline cache:', err.message);
-        const cached = loadLocalStorage(cacheKey);
-        if (cached && Array.isArray(cached.features) && cached.features.length > 0) {
+        clearTimeout(timer);
+        console.warn(label + ' live fetch failed/timed out, checking offline cache:', err.message);
+        if (hasCached) {
           return { data: cached, fromCache: true };
         }
         return { data: { features: [] }, fromCache: false };
