@@ -572,14 +572,17 @@
     attribution: '&copy; SDFI Asiaq &mdash; Greenland Survey'
   });
 
-  const nunagisAerialLayer = L.tileLayer(
-    'https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/tile/{z}/{y}/{x}',
-    {
-      maxZoom: 19,
-      maxNativeZoom: 18,
-      attribution: '&copy; Asiaq &mdash; Greenland Survey'
-    }
-  );
+  const nunagisAerialLayer = L.esri.imageMapLayer({
+    url: 'https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer',
+    format: 'jpgpng',
+    compressionQuality: 85,
+    imageSR: 3857,
+    bboxSR: 3857,
+    minZoom: 12,
+    maxZoom: 21,
+    attribution: '&copy; Asiaq &mdash; Greenland Survey'
+  });
+
 
   const BASEMAPS = {
     teknisk: nunagisTekniskLayer,
