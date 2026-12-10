@@ -14,8 +14,8 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="apple-mobile-web-app-title" content="Maniitsoq Map" />
-<link rel="apple-touch-icon" href="icon.svg" />
-<link rel="icon" type="image/svg+xml" href="icon.svg" />
+<link rel="apple-touch-icon" href="icon.png" />
+<link rel="icon" type="image/png" href="icon.png" />
 
 <!-- Leaflet's CSS -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -563,8 +563,7 @@
     maxBoundsViscosity: 1.0
   });
 
-  // --- Standard XYZ Tile Layers (Cacheable & Re-usable at ANY zoom/pan offline) ---
-  // NunaGIS MapServer & ImageServer both support standard ArcGIS /tile/{z}/{y}/{x} endpoints!
+  // --- Standard XYZ Tile Layers ---
   const nunagisTekniskLayer = L.tileLayer(
     'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/tile/{z}/{y}/{x}',
     {
@@ -683,7 +682,6 @@
   }
 
   function buildManiitsoqTileUrls() {
-    // Tight bounding box covering all of Maniitsoq town & harbor
     const town = {
       west: -52.930,
       south: 65.404,
@@ -697,7 +695,7 @@
     zoomLevels.forEach(z => {
       const minX = lonToTileX(town.west, z);
       const maxX = lonToTileX(town.east, z);
-      const minY = latToTileY(town.north, z); // Note: Y increases southward
+      const minY = latToTileY(town.north, z);
       const maxY = latToTileY(town.south, z);
 
       for (let x = minX; x <= maxX; x++) {
@@ -728,7 +726,6 @@
     btn.textContent = 'Saving…';
 
     try {
-      // 1. Save latest buildings & addresses GeoJSON to localStorage
       const [bRes, aRes] = await Promise.all([
         fetch(buildingsUrl),
         fetch(addressesUrl)
@@ -742,7 +739,6 @@
         localStorage.setItem(OFFLINE_ADDRESSES_CACHE_KEY, JSON.stringify(aJson));
       }
 
-      // 2. Download all XYZ map tiles for Maniitsoq (Zoom 13 to 17) in parallel batches
       const tileUrls = buildManiitsoqTileUrls();
       const cache = await caches.open('maniitsoq-nunagis-v2');
       let done = 0;
