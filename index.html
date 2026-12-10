@@ -385,15 +385,34 @@
 <div id="status">Loading buildings…</div>
 <div id="legend"></div>
 
+<script>
+  // Defined before any of the library scripts below attempt to load, so an
+  // onerror on any of them can report a clear reason instead of leaving the
+  // status box stuck on "Loading buildings…" with no explanation.
+  window.__scriptLoadFailed = function (name) {
+    const s = document.getElementById('status');
+    if (s) s.textContent = 'Failed to load ' + name + ' — check your internet connection and try again.';
+  };
+</script>
+
 <!-- Leaflet & Esri-Leaflet -->
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" onerror="window.__scriptLoadFailed('leaflet.js')"></script>
+<script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js" onerror="window.__scriptLoadFailed('esri-leaflet.js')"></script>
 
 <!-- Firebase Compat SDK for Realtime Database -->
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js" onerror="window.__scriptLoadFailed('firebase-app-compat.js')"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js" onerror="window.__scriptLoadFailed('firebase-database-compat.js')"></script>
 
 <script>
+  // Registered first, before anything else runs, so that any error anywhere
+  // below (e.g. a CDN script failing to load, Firebase init failing, etc.)
+  // gets shown on screen instead of silently freezing the UI on "Loading…".
+  window.onerror = function (msg, src, line) {
+    const s = document.getElementById('status');
+    if (s) s.textContent = 'JS Error (line ' + line + '): ' + msg;
+    return false;
+  };
+
   const MASTER_PIN = "9863";
   const EDITOR_UNLOCK_KEY = "maniitsoq-master-unlocked";
   const BASEMAP_PREF_KEY = "maniitsoq-basemap";
@@ -778,57 +797,6 @@
         ...buildManiitsoqTileUrls('aerial')
       ];
       const cache = await caches.open('maniitsoq-nunagis-v4');
-      let done = 0;
-      const BATCH_SIZE = 10;
-
-      for (let i = 0; i < tileUrls.length; i += BATCH_SIZE) {
-        const batch = tileUrls.slice(i, i + BATCH_SIZE);
-        await Promise.all(
-          batch.map(async (tileUrl) => {
-            try {
-              const existing = await cache.match(tileUrl);
-              if (!existing) {
-                const resp = await fetch(tileUrl);
-                if (resp.ok || resp.type === 'opaque') {
-                  await cache.put(tileUrl, resp.clone());
-                }
-              }
-            } catch (e) {}
-            done++;
-          })
-        );
-        btn.textContent = `Saving (${done}/${tileUrls.length})…`;
-      }
-
-      btn.disabled = false;
-      btn.classList.add('ready');
-      btn.textContent = 'Offline Ready ✓';
-    } catch (err) {
-      btn.disabled = false;
-      btn.textContent = 'Save Offline';
-      alert('Offline download error: ' + err.message);
-    }
-  };
-
-
-    try {
-      // 1. Save latest buildings & addresses GeoJSON to localStorage
-      const [bRes, aRes] = await Promise.all([
-        fetch(buildingsUrl),
-        fetch(addressesUrl)
-      ]);
-      if (bRes.ok) {
-        const bJson = await bRes.json();
-        localStorage.setItem(OFFLINE_BUILDINGS_CACHE_KEY, JSON.stringify(bJson));
-      }
-      if (aRes.ok) {
-        const aJson = await aRes.json();
-        localStorage.setItem(OFFLINE_ADDRESSES_CACHE_KEY, JSON.stringify(aJson));
-      }
-
-      // 2. Download all Aerial XYZ tiles for Maniitsoq (Zoom 13 to 17)
-      const tileUrls = buildManiitsoqAerialTileUrls();
-      const cache = await caches.open('maniitsoq-nunagis-v3');
       let done = 0;
       const BATCH_SIZE = 10;
 
@@ -1490,11 +1458,6 @@
   };
 
   renderLegend();
-
-  window.onerror = function (msg, src, line) {
-    const s = document.getElementById('status');
-    if (s) s.textContent = 'JS Error (line ' + line + '): ' + msg;
-  };
 
   function fetchLayerWithOfflineFallback(url, cacheKey, label, bypassCache = false) {
     const cached = loadLocalStorage(cacheKey);
