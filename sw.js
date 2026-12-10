@@ -1,18 +1,21 @@
-const APP_CACHE = 'maniitsoq-app-v12';
+const APP_CACHE = 'maniitsoq-app-v13';
 const NUNAGIS_CACHE = 'maniitsoq-nunagis-v4';
 
 const UNPKG = 'https://unpkg.com';
-const GSTATIC = 'https://gstatic.com';
+const FIREBASE_CDN = 'https://gstatic.com';
 
 const APP_SHELL_FILES = [
   './',
   './index.html',
   './manifest.json',
+  './icon-192.png',
+  './icon-512.png',
+  './icon.svg',
   UNPKG + '/leaflet@1.9.4/dist/leaflet.css',
   UNPKG + '/leaflet@1.9.4/dist/leaflet.js',
   UNPKG + '/esri-leaflet@3.0.12/dist/esri-leaflet.js',
-  GSTATIC + '/firebase-app-compat.js',
-  GSTATIC + '/firebase-database-compat.js'
+  FIREBASE_CDN + '/firebase-app-compat.js',
+  FIREBASE_CDN + '/firebase-database-compat.js'
 ];
 
 self.addEventListener('install', (event) => {
