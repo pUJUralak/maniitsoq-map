@@ -562,27 +562,61 @@
     maxBounds: maniitsoqBounds,
     maxBoundsViscosity: 1.0
   });
+  // --- Map Background Layers (Fixed {z}/{x}/{y} Mercator Tiles for 100% Online/Offline Sync) ---
+  function tileToMercatorBBox(x, y, z) {
+    const n = Math.PI - (2 * Math.PI * y) / Math.pow(2, z);
+    const north = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+    const s = Math.PI - (2 * Math.PI * (y + 1)) / Math.pow(2, z);
+    const south = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(s) - Math.exp(-s)));
+    const west = (x / Math.pow(2, z)) * 360 - 180;
+    const east = ((x + 1) / Math.pow(2, z)) * 360 - 180;
 
-  // --- Map Background Layers ---
-  // Note: NunaGIS TekniskGrundkort does not have pre-baked /tile/ caches, so it uses
-  // L.esri.dynamicMapLayer (which our Service Worker caches using rounded bounding boxes!).
-  // Byortofotos DOES have pre-baked /tile/ caches, so it uses fast L.tileLayer.
-  const nunagisTekniskLayer = L.esri.dynamicMapLayer({
-    url: 'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer',
-    attribution: '&copy; SDFI Asiaq &mdash; Greenland Survey'
-  });
+    const sw = L.CRS.EPSG3857.project(L.latLng(south, west));
+    const ne = L.CRS.EPSG3857.project(L.latLng(north, east));
+    return `${sw.x.toFixed(2)},${sw.y.toFixed(2)},${ne.x.toFixed(2)},${ne.y.toFixed(2)}`;
+  }
 
-  const nunagisAerialLayer = L.esri.imageMapLayer({
-    url: 'https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer',
-    format: 'jpgpng',
-    compressionQuality: 85,
-    imageSR: 3857,
-    bboxSR: 3857,
-    minZoom: 12,
-    maxZoom: 21,
-    attribution: '&copy; Asiaq &mdash; Greenland Survey'
-  });
+  const NUNAGIS_BASE = 'https://kort.nunagis.gl/refserver/rest/services';
+  const AERIAL_EXPORT_URL = `${NUNAGIS_BASE}/Ortofoto/Byortofotos/ImageServer/exportImage`;
+  const MAP_EXPORT_URL = `${NUNAGIS_BASE}/TekniskGrundkort/TekniskGrundkort/MapServer/export`;
 
+  function getNunaGisTileUrl(type, x, y, z) {
+    const bbox = tileToMercatorBBox(x, y, z);
+    if (type === 'aerial') {
+      return `${AERIAL_EXPORT_URL}?bbox=${bbox}&bboxSR=3857&imageSR=3857&size=256,256&format=jpgpng&compressionQuality=85&f=image`;
+    }
+    return `${MAP_EXPORT_URL}?bbox=${bbox}&bboxSR=3857&imageSR=3857&size=256,256&dpi=96&format=png32&transparent=true&f=image`;
+  }
+
+  function createNunaGisGridLayer(type, attribution) {
+    const LayerClass = L.GridLayer.extend({
+      createTile: function (coords, done) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.setAttribute('role', 'presentation');
+        img.onload = () => done(null, img);
+        img.onerror = () => done(null, img);
+        img.src = getNunaGisTileUrl(type, coords.x, coords.y, coords.z);
+        return img;
+      }
+    });
+    return new LayerClass({
+      minZoom: 12,
+      maxZoom: 21,
+      maxNativeZoom: 18,
+      attribution
+    });
+  }
+
+  const nunagisTekniskLayer = createNunaGisGridLayer(
+    'map',
+    '&copy; SDFI Asiaq &mdash; Greenland Survey'
+  );
+
+  const nunagisAerialLayer = createNunaGisGridLayer(
+    'aerial',
+    '&copy; Asiaq &mdash; Greenland Survey'
+  );
 
   const BASEMAPS = {
     teknisk: nunagisTekniskLayer,
@@ -672,7 +706,7 @@
     }
   };
 
-  // --- Standard Web Mercator XYZ Tile Math for Pre-Caching Aerial Tiles ---
+  // --- Standard Web Mercator XYZ Tile Math for Pre-Caching Map & Aerial Tiles ---
   function lonToTileX(lon, zoom) {
     return Math.floor(((lon + 180) / 360) * Math.pow(2, zoom));
   }
@@ -685,37 +719,28 @@
     );
   }
 
-  function buildManiitsoqAerialTileUrls() {
+  function buildManiitsoqTileUrls(type) {
     const town = {
       west: -52.930,
       south: 65.404,
       east: -52.870,
       north: 65.428
     };
-    const sw = L.CRS.EPSG3857.project(L.latLng(town.south, town.west));
-    const ne = L.CRS.EPSG3857.project(L.latLng(town.north, town.east));
     const urls = [];
-    const base = 'https://nunagis.gl';
+    for (let z = 14; z <= 18; z++) {
+      const minX = lonToTileX(town.west, z);
+      const maxX = lonToTileX(town.east, z);
+      const minY = latToTileY(town.north, z);
+      const maxY = latToTileY(town.south, z);
 
-    // Generate 2x2 and 4x4 grid tiles covering Maniitsoq for offline zoom
-    [2, 4].forEach(grid => {
-      const dx = (ne.x - sw.x) / grid;
-      const dy = (ne.y - sw.y) / grid;
-      for (let gx = 0; gx < grid; gx++) {
-        for (let gy = 0; gy < grid; gy++) {
-          const bbox = [
-            (sw.x + gx * dx).toFixed(2),
-            (sw.y + gy * dy).toFixed(2),
-            (sw.x + (gx + 1) * dx).toFixed(2),
-            (sw.y + (gy + 1) * dy).toFixed(2)
-          ].join(',');
-          urls.push(`${base}?bbox=${bbox}&bboxSR=3857&imageSR=3857&size=512,512&format=jpgpng&compressionQuality=85&f=image`);
+      for (let x = minX; x <= maxX; x++) {
+        for (let y = minY; y <= maxY; y++) {
+          urls.push(getNunaGisTileUrl(type, x, y, z));
         }
       }
-    });
+    }
     return urls;
   }
-
 
   // --- One-Tap Offline Map Pre-Downloader ---
   window.downloadOfflineMap = async function () {
@@ -728,6 +753,58 @@
     btn.disabled = true;
     btn.classList.remove('ready');
     btn.textContent = 'Saving…';
+
+    try {
+      const [bRes, aRes] = await Promise.all([
+        fetch(buildingsUrl),
+        fetch(addressesUrl)
+      ]);
+      if (bRes.ok) {
+        const bJson = await bRes.json();
+        localStorage.setItem(OFFLINE_BUILDINGS_CACHE_KEY, JSON.stringify(bJson));
+      }
+      if (aRes.ok) {
+        const aJson = await aRes.json();
+        localStorage.setItem(OFFLINE_ADDRESSES_CACHE_KEY, JSON.stringify(aJson));
+      }
+
+      const tileUrls = [
+        ...buildManiitsoqTileUrls('map'),
+        ...buildManiitsoqTileUrls('aerial')
+      ];
+      const cache = await caches.open('maniitsoq-nunagis-v4');
+      let done = 0;
+      const BATCH_SIZE = 10;
+
+      for (let i = 0; i < tileUrls.length; i += BATCH_SIZE) {
+        const batch = tileUrls.slice(i, i + BATCH_SIZE);
+        await Promise.all(
+          batch.map(async (tileUrl) => {
+            try {
+              const existing = await cache.match(tileUrl);
+              if (!existing) {
+                const resp = await fetch(tileUrl);
+                if (resp.ok || resp.type === 'opaque') {
+                  await cache.put(tileUrl, resp.clone());
+                }
+              }
+            } catch (e) {}
+            done++;
+          })
+        );
+        btn.textContent = `Saving (${done}/${tileUrls.length})…`;
+      }
+
+      btn.disabled = false;
+      btn.classList.add('ready');
+      btn.textContent = 'Offline Ready ✓';
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'Save Offline';
+      alert('Offline download error: ' + err.message);
+    }
+  };
+
 
     try {
       // 1. Save latest buildings & addresses GeoJSON to localStorage
