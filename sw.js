@@ -50,11 +50,11 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // 1. NunaGIS Tiles, MapServer Exports & GeoJSON (Exact URL matching only)
+  // 1. NunaGIS Tiles, MapServer Exports & GeoJSON
   if (url.hostname.includes('nunagis.gl')) {
     event.respondWith(
       caches.open(NUNAGIS_CACHE).then(async (cache) => {
-        const cached = await cache.match(req);
+        const cached = await cache.match(req, { ignoreVary: true });
         if (cached) return cached;
 
         try {
