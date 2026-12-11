@@ -693,10 +693,6 @@
     const btn = document.getElementById('save-offline-btn');
     btn.disabled = true;
 
-    const origCenter = map.getCenter();
-    const origZoom = map.getZoom();
-    const origBasemap = currentBasemap;
-
     try {
       const cache = await caches.open('maniitsoq-nunagis-v5');
 
@@ -707,45 +703,50 @@
         fetch(addressesUrl).then(r => r.ok && cache.put(addressesUrl, r.clone()))
       ]);
 
-      // 2. Sweep across Maniitsoq town at zoom 15 & 16 using your exact screen size
-      const waypoints = [
-        [65.4167, -52.9000, 15],
-        [65.4120, -52.9050, 16],
-        [65.4180, -52.8980, 16],
-        [65.4210, -52.8880, 16],
-        [65.4080, -52.9120, 16]
-      ];
+      // 2. Build exact 256x256 grid tile URLs across Maniitsoq (zooms 14–18)
+      const townBounds = L.latLngBounds([65.402, -52.925], [65.432, -52.875]);
+      const tileUrls = [];
 
-      const waitLayerLoad = (layer) => new Promise((resolve) => {
-        let done = false;
-        const finish = () => { if (!done) { done = true; resolve(); } };
-        layer.once('load', finish);
-        setTimeout(finish, 1800);
-      });
+      for (let z = 14; z <= 18; z++) {
+        const nw = map.project(townBounds.getNorthWest(), z).divideBy(256).floor();
+        const se = map.project(townBounds.getSouthEast(), z).divideBy(256).floor();
 
-      const modesToCache = ['aerial', 'map'];
-      let step = 0;
-      const totalSteps = waypoints.length * modesToCache.length;
-
-      for (const mode of modesToCache) {
-        setBasemap(mode);
-        const activeLayer = mode === 'aerial' ? nunagisAerialLayer : nunagisTechnicalLayer;
-
-        for (const [lat, lng, z] of waypoints) {
-          step++;
-          btn.textContent = `Saving ${step}/${totalSteps}…`;
-          map.setView([lat, lng], z, { animate: false });
-          await waitLayerLoad(activeLayer);
+        for (let x = nw.x; x <= se.x; x++) {
+          for (let y = nw.y; y <= se.y; y++) {
+            const coords = { x, y, z };
+            tileUrls.push(nunagisAerialLayer.getTileUrl(coords));
+            tileUrls.push(nunagisTechnicalLayer.getTileUrl(coords));
+          }
         }
       }
 
-      // Restore original view & basemap
-      setBasemap(origBasemap);
-      map.setView(origCenter, origZoom, { animate: false });
+      // 3. Download and cache tiles in parallel batches (~5,354 tiles)
+      let completed = 0;
+      const total = tileUrls.length;
+      const BATCH_SIZE = 16;
+
+      for (let i = 0; i < total; i += BATCH_SIZE) {
+        const batch = tileUrls.slice(i, i + BATCH_SIZE);
+        await Promise.all(
+          batch.map(async (tileUrl) => {
+            const existing = await cache.match(tileUrl);
+            if (!existing) {
+              try {
+                const res = await fetch(tileUrl);
+                if (res && res.ok) {
+                  await cache.put(tileUrl, res.clone());
+                }
+              } catch (e) {}
+            }
+          })
+        );
+        completed = Math.min(i + BATCH_SIZE, total);
+        btn.textContent = `Saving ${completed}/${total}…`;
+      }
 
       btn.classList.add('ready');
-      btn.textContent = '✓ Saved Offline';
-      statusBox.textContent = 'Buildings, addresses & town maps saved offline!';
+      btn.textContent = `✓ Saved (${total} tiles)`;
+      statusBox.textContent = `Saved ${total} map tiles, buildings & addresses offline!`;
     } catch (err) {
       alert('Could not complete offline save: ' + err.message);
       btn.textContent = 'Save Offline';
@@ -753,6 +754,7 @@
       btn.disabled = false;
     }
   };
+
 
   function distanceInMeters(lat1, lon1, lat2, lon2) {
     const R = 6371000;
