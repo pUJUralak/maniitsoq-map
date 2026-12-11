@@ -483,6 +483,7 @@
 <!-- Firebase Compat SDK for Realtime Database -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 
 <script>
   const MASTER_PIN = "9863";
@@ -551,6 +552,14 @@
   firebase.initializeApp(firebaseConfig);
   const db = firebase.database();
   const rootRef = db.ref("maniitsoq");
+
+  // Required now that the database rules are ".write": "auth != null" —
+  // without this, every write (status changes, custom houses) would be
+  // rejected with a permission-denied error. Read access stays public,
+  // so the live map still loads for everyone without signing in.
+  firebase.auth().signInAnonymously().catch((err) => {
+    console.error('Anonymous auth failed:', err);
+  });
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
