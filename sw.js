@@ -1,8 +1,8 @@
-const APP_CACHE = 'maniitsoq-app-v13';
+const APP_CACHE = 'maniitsoq-app-v14';
 const NUNAGIS_CACHE = 'maniitsoq-nunagis-v5';
 
 const UNPKG = 'https://unpkg.com';
-const GSTATIC = 'https://gstatic.com';
+const GSTATIC = 'https://www.gstatic.com/firebasejs/10.12.2';
 
 const APP_SHELL_FILES = [
   './',
