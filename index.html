@@ -900,7 +900,7 @@
 
     const viewBounds = map.getBounds().pad(0.15);
 
-        // Unbind labels that scrolled out of view
+     // Unbind labels that scrolled out of view
     activeLabelLayers.forEach(layer => {
       const center = getLayerCenter(layer);
       if (!center || !viewBounds.contains(center)) {
