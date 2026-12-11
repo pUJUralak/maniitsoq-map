@@ -1,21 +1,20 @@
 const APP_CACHE = 'maniitsoq-app-v13';
-const NUNAGIS_CACHE = 'maniitsoq-nunagis-v4';
+const NUNAGIS_CACHE = 'maniitsoq-nunagis-v5';
 
 const UNPKG = 'https://unpkg.com';
-const FIREBASE_CDN = 'https://gstatic.com';
+const GSTATIC = 'https://gstatic.com';
 
 const APP_SHELL_FILES = [
   './',
   './index.html',
   './manifest.json',
-  './icon-192.png',
-  './icon-512.png',
   './icon.svg',
+  './apple-touch-icon.png',
   UNPKG + '/leaflet@1.9.4/dist/leaflet.css',
   UNPKG + '/leaflet@1.9.4/dist/leaflet.js',
   UNPKG + '/esri-leaflet@3.0.12/dist/esri-leaflet.js',
-  FIREBASE_CDN + '/firebase-app-compat.js',
-  FIREBASE_CDN + '/firebase-database-compat.js'
+  GSTATIC + '/firebase-app-compat.js',
+  GSTATIC + '/firebase-database-compat.js'
 ];
 
 self.addEventListener('install', (event) => {
@@ -52,7 +51,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // 1. NunaGIS Tiles, MapServer Exports & GeoJSON
+  // 1. NunaGIS Data & Map Exports
   if (url.hostname.includes('nunagis.gl')) {
     event.respondWith(
       caches.open(NUNAGIS_CACHE).then(async (cache) => {
@@ -66,6 +65,16 @@ self.addEventListener('fetch', (event) => {
           }
           return networkRes;
         } catch (err) {
+          // If offline and exact bbox isn't cached, return a transparent 1x1 PNG
+          // for map images so Leaflet keeps displaying already-loaded layers cleanly
+          if (url.pathname.includes('export')) {
+            const blankPng = Uint8Array.from(atob(
+              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+            ), c => c.charCodeAt(0));
+            return new Response(blankPng, {
+              headers: { 'Content-Type': 'image/png' }
+            });
+          }
           return Response.error();
         }
       })
