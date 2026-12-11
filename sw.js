@@ -1,5 +1,5 @@
 const APP_CACHE = 'maniitsoq-app-v13';
-const NUNAGIS_CACHE = 'maniitsoq-nunagis-v4';
+const NUNAGIS_CACHE = 'maniitsoq-nunagis-v5';
 
 const UNPKG = 'https://unpkg.com';
 const GSTATIC = 'https://gstatic.com';
