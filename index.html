@@ -70,19 +70,6 @@
     display: inline-block;
   }
 
-  #offline-pill {
-    font-size: 10px;
-    background: #ef6c00;
-    color: white;
-    padding: 2px 6px;
-    border-radius: 4px;
-    font-weight: 700;
-    display: none;
-  }
-  #offline-pill.visible {
-    display: inline-block;
-  }
-
   #mode-switch {
     display: inline-flex;
     background: rgba(255, 255, 255, 0.15);
@@ -150,7 +137,7 @@
     color: white;
   }
 
-  /* Refresh & Save Offline Buttons */
+  /* Refresh Button */
   #map-actions-row {
     position: absolute;
     top: calc(94px + env(safe-area-inset-top));
@@ -175,11 +162,6 @@
   }
   .action-pill-btn:active {
     transform: scale(0.97);
-  }
-  .action-pill-btn.ready {
-    background: #e8f5e9;
-    color: #2e7d32;
-    border-color: #a5d6a7;
   }
   .action-pill-btn:disabled {
     opacity: 0.75;
@@ -432,7 +414,6 @@
   <div id="title-area" onclick="handleTitleTap()" title="Tap 5 times to unlock Master Editor">
     <span>Maniitsoq</span>
     <span id="editor-badge">MASTER</span>
-    <span id="offline-pill">OFFLINE</span>
   </div>
   <div id="mode-switch">
     <button class="mode-btn active" data-mode="frequency" onclick="setMapMode('frequency')">Trash</button>
@@ -449,10 +430,9 @@
   <button id="basemap-aerial-btn" class="active" onclick="setBasemap('aerial')">Aerial</button>
 </div>
 
-<!-- Refresh & Save Offline Buttons -->
+<!-- Refresh Button -->
 <div id="map-actions-row">
   <button id="refresh-btn" class="action-pill-btn" onclick="refreshMapData()">&#8635; Refresh</button>
-  <button id="save-offline-btn" class="action-pill-btn" onclick="saveMapOffline()">Save Offline</button>
 </div>
 
 <!-- B-nr & Street Address Search Bar -->
@@ -491,14 +471,6 @@
   let isMasterEditor = localStorage.getItem(EDITOR_UNLOCK_KEY) === "true";
   let titleTapCount = 0;
   let titleTapTimer = null;
-
-  // Offline status indicator
-  function updateOfflineBadge() {
-    document.getElementById("offline-pill").classList.toggle("visible", !navigator.onLine);
-  }
-  window.addEventListener("online", updateOfflineBadge);
-  window.addEventListener("offline", updateOfflineBadge);
-  updateOfflineBadge();
 
   function updateEditorUI() {
     document.getElementById("editor-badge").classList.toggle("visible", isMasterEditor);
@@ -552,13 +524,16 @@
   const db = firebase.database();
   const rootRef = db.ref("maniitsoq");
 
-
+  // Unregister any old service workers and clear old offline caches
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(err => {
-        console.warn('Service worker registration failed:', err);
-      });
+    navigator.serviceWorker.getRegistrations().then((registrations) => {
+      registrations.forEach((reg) => reg.unregister());
     });
+    if ('caches' in window) {
+      caches.keys().then((keys) => {
+        keys.forEach((key) => caches.delete(key));
+      });
+    }
   }
 
   const maniitsoqBounds = L.latLngBounds(
@@ -581,33 +556,22 @@
   // SPEED OPT 2: updateWhenIdle + updateInterval prevents spamming NunaGIS
   // with export requests while your finger is still panning/pinching.
   // ---------------------------------------------------------------
-   const nunagisTechnicalLayer = L.tileLayer.wms(
-    'https://nunagis.gl',
-    {
-      layers: '0,1,2,3,4,5,6,7,8,9,10,11,12',
-      format: 'image/png',
-      transparent: false,
-      version: '1.3.0',
-      maxZoom: 19,
-      attribution: '&copy; Asiaq, Greenland Survey (Teknisk Grundkort, 2026)'
-    }
-  );
+  const nunagisTechnicalLayer = L.esri.dynamicMapLayer({
+    url: 'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer',
+    attribution: '&copy; Asiaq, Greenland Survey (Teknisk Grundkort, 2026)',
+    updateWhenIdle: true,
+    updateInterval: 400
+  });
 
-  const nunagisAerialLayer = L.tileLayer.wms(
-    'https://nunagis.gl',
-    {
-      layers: '0',
-      format: 'image/jpeg',
-      transparent: false,
-      version: '1.3.0',
-      maxZoom: 19,
-      attribution: '&copy; Asiaq, Greenland Survey (Ortofoto &amp; Teknisk Grundkort, 2026)'
-    }
-  );
+  const nunagisAerialLayer = L.esri.imageMapLayer({
+    url: 'https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer',
+    attribution: '&copy; Asiaq, Greenland Survey (Ortofoto &amp; Teknisk Grundkort, 2026)',
+    updateWhenIdle: true,
+    updateInterval: 400
+  });
 
   let currentBasemap = 'aerial';
   nunagisAerialLayer.addTo(map);
-
 
   window.setBasemap = function (type) {
     if (type === currentBasemap) return;
@@ -675,7 +639,7 @@
   );
 
   // ---------------------------------------------------------------
-  // Refresh & Save Offline Actions
+  // Refresh Action
   // ---------------------------------------------------------------
   window.refreshMapData = function () {
     const btn = document.getElementById('refresh-btn');
@@ -688,73 +652,6 @@
       btn.innerHTML = '&#8635; Refresh';
     });
   };
-
-  window.saveMapOffline = async function () {
-    const btn = document.getElementById('save-offline-btn');
-    btn.disabled = true;
-
-    try {
-      const cache = await caches.open('maniitsoq-nunagis-v5');
-
-      // 1. Cache GeoJSON buildings & addresses
-      btn.textContent = 'Saving data…';
-      await Promise.all([
-        fetch(buildingsUrl).then(r => r.ok && cache.put(buildingsUrl, r.clone())),
-        fetch(addressesUrl).then(r => r.ok && cache.put(addressesUrl, r.clone()))
-      ]);
-
-      // 2. Build exact 256x256 grid tile URLs across Maniitsoq (zooms 14–18)
-      const townBounds = L.latLngBounds([65.402, -52.925], [65.432, -52.875]);
-      const tileUrls = [];
-
-      for (let z = 14; z <= 18; z++) {
-        const nw = map.project(townBounds.getNorthWest(), z).divideBy(256).floor();
-        const se = map.project(townBounds.getSouthEast(), z).divideBy(256).floor();
-
-        for (let x = nw.x; x <= se.x; x++) {
-          for (let y = nw.y; y <= se.y; y++) {
-            const coords = { x, y, z };
-            tileUrls.push(nunagisAerialLayer.getTileUrl(coords));
-            tileUrls.push(nunagisTechnicalLayer.getTileUrl(coords));
-          }
-        }
-      }
-
-      // 3. Download and cache tiles in parallel batches (~5,354 tiles)
-      let completed = 0;
-      const total = tileUrls.length;
-      const BATCH_SIZE = 16;
-
-      for (let i = 0; i < total; i += BATCH_SIZE) {
-        const batch = tileUrls.slice(i, i + BATCH_SIZE);
-        await Promise.all(
-          batch.map(async (tileUrl) => {
-            const existing = await cache.match(tileUrl);
-            if (!existing) {
-              try {
-                const res = await fetch(tileUrl);
-                if (res && res.ok) {
-                  await cache.put(tileUrl, res.clone());
-                }
-              } catch (e) {}
-            }
-          })
-        );
-        completed = Math.min(i + BATCH_SIZE, total);
-        btn.textContent = `Saving ${completed}/${total}…`;
-      }
-
-      btn.classList.add('ready');
-      btn.textContent = `✓ Saved (${total} tiles)`;
-      statusBox.textContent = `Saved ${total} map tiles, buildings & addresses offline!`;
-    } catch (err) {
-      alert('Could not complete offline save: ' + err.message);
-      btn.textContent = 'Save Offline';
-    } finally {
-      btn.disabled = false;
-    }
-  };
-
 
   function distanceInMeters(lat1, lon1, lat2, lon2) {
     const R = 6371000;
@@ -894,8 +791,6 @@
   const buildingLayersByKey = {};
   const customHouseLayers = {};
   let officialGeoJsonLayer = null;
-  // SPEED OPT 6 support: the most recently fetched address points, kept around
-  // so popups can look up nearby street addresses on demand (see buildPopupHtml).
   let latestAddressFeatures = [];
 
   // ---------------------------------------------------------------
@@ -917,7 +812,7 @@
 
     const viewBounds = map.getBounds().pad(0.15);
 
-     // Unbind labels that scrolled out of view
+    // Unbind labels that scrolled out of view
     activeLabelLayers.forEach(layer => {
       const center = getLayerCenter(layer);
       if (!center || !viewBounds.contains(center)) {
@@ -926,7 +821,6 @@
         activeLabelLayers.delete(layer);
       }
     });
-
 
     // Bind labels only for buildings currently inside the screen bounds
     for (const layer of Object.values(buildingLayersByKey)) {
@@ -1332,11 +1226,6 @@
     const bNr = feature.properties.B_nummer || '(no B-nr)';
     const type = feature.properties.bygningstype || '';
 
-    // SPEED OPT 6: this used to run for every building eagerly when the
-    // GeoJSON layer was built (an O(buildings × addresses) pass blocking
-    // the main thread right as the data loaded). Now it's computed once,
-    // lazily, the first time this building's popup is actually opened, and
-    // the result is cached on the feature so later opens are free.
     if (feature._houseNumbersHtml === undefined) {
       if (feature._isCustom || !feature.geometry) {
         feature._houseNumbersHtml = '<em>No street address found nearby</em>';
@@ -1418,7 +1307,6 @@
       .then(([buildingsData, addressesData]) => {
         const buildings = buildingsData.features || [];
         const addresses = addressesData.features || [];
-        // Keep these around for the lazy per-popup address lookup (SPEED OPT 6).
         latestAddressFeatures = addresses;
 
         statusBox.textContent =
@@ -1450,11 +1338,6 @@
           },
           onEachFeature: function (feature, layer) {
             const buildingKey = getBuildingKey(feature);
-
-            // SPEED OPT 6: only compute the cheap polygon centroid here (used for
-            // labels/search/focus). The address-matching lookup used to run right
-            // here for every building, every load — now it's deferred into
-            // buildPopupHtml and only runs for buildings someone actually taps.
             const center = approximateCenter(feature.geometry);
             layer._cachedCenter = L.latLng(center.lat, center.lon);
             buildingLayersByKey[buildingKey] = layer;
