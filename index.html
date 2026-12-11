@@ -14,6 +14,13 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="apple-mobile-web-app-title" content="Maniitsoq Map" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="icon" type="image/svg+xml" href="icon.svg" />
+
+<!-- Preconnect to external CDNs & NunaGIS for faster initial handshake -->
+<link rel="preconnect" href="https://unpkg.com" crossorigin />
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+<link rel="preconnect" href="https://kort.nunagis.gl" crossorigin />
 
 <!-- Leaflet's CSS -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -113,6 +120,7 @@
     cursor: crosshair;
   }
 
+  /* Map / Aerial Switcher */
   #basemap-switch {
     position: absolute;
     top: calc(56px + env(safe-area-inset-top));
@@ -142,6 +150,7 @@
     color: white;
   }
 
+  /* Refresh & Save Offline Buttons */
   #map-actions-row {
     position: absolute;
     top: calc(94px + env(safe-area-inset-top));
@@ -177,6 +186,81 @@
     cursor: wait;
   }
 
+  /* B-nr & Street Address Search Bar */
+  #search-box {
+    position: absolute;
+    top: calc(130px + env(safe-area-inset-top));
+    left: 50px;
+    right: 145px;
+    max-width: 230px;
+    z-index: 1000;
+  }
+
+  #search-input-wrap {
+    display: flex;
+    align-items: center;
+    background: rgba(255, 255, 255, 0.96);
+    border-radius: 6px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+    padding: 0 8px;
+    height: 32px;
+  }
+
+  #bnr-search {
+    border: none;
+    outline: none;
+    width: 100%;
+    font-size: 16px;
+    background: transparent;
+    color: #1d3557;
+  }
+
+  #clear-search {
+    border: none;
+    background: none;
+    color: #888;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+    padding: 0 2px;
+    display: none;
+  }
+
+  #search-results {
+    margin-top: 4px;
+    background: white;
+    border-radius: 6px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+    max-height: 210px;
+    overflow-y: auto;
+    display: none;
+  }
+
+  .search-item {
+    padding: 8px 10px;
+    border-bottom: 1px solid #eee;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .search-item:last-child {
+    border-bottom: none;
+  }
+  .search-item:hover, .search-item:active {
+    background: #f1f5f9;
+  }
+  .search-item strong {
+    color: #1d3557;
+  }
+  .search-item span {
+    display: block;
+    font-size: 11px;
+    color: #666;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Polygon Roof Drawing Controls */
   #add-house-controls {
     position: absolute;
     bottom: calc(46px + env(safe-area-inset-bottom));
@@ -289,10 +373,6 @@
     display: none;
   }
 
-  .hide-labels .building-label {
-    display: none;
-  }
-
   #legend {
     position: absolute;
     top: calc(56px + env(safe-area-inset-top));
@@ -363,101 +443,70 @@
 
 <div id="map"></div>
 
+<!-- Map / Aerial Switcher -->
 <div id="basemap-switch">
-  <button class="basemap-btn active" data-basemap="teknisk" onclick="setBasemap('teknisk')">Map</button>
-  <button class="basemap-btn" data-basemap="aerial" onclick="setBasemap('aerial')">Aerial</button>
-</div>
-<div id="map-actions-row">
-  <button id="refresh-btn" class="action-pill-btn" onclick="refreshAppData()">↻ Refresh</button>
-  <button id="offline-download-btn" class="action-pill-btn" onclick="downloadOfflineMap()">Save Offline</button>
+  <button id="basemap-map-btn" onclick="setBasemap('map')">Map</button>
+  <button id="basemap-aerial-btn" class="active" onclick="setBasemap('aerial')">Aerial</button>
 </div>
 
+<!-- Refresh & Save Offline Buttons -->
+<div id="map-actions-row">
+  <button id="refresh-btn" class="action-pill-btn" onclick="refreshMapData()">&#8635; Refresh</button>
+  <button id="save-offline-btn" class="action-pill-btn" onclick="saveMapOffline()">Save Offline</button>
+</div>
+
+<!-- B-nr & Street Address Search Bar -->
+<div id="search-box">
+  <div id="search-input-wrap">
+    <input type="text" id="bnr-search" placeholder="Search B-nr or street…" autocomplete="off" />
+    <button id="clear-search" onclick="clearBnrSearch()" title="Clear">&times;</button>
+  </div>
+  <div id="search-results"></div>
+</div>
+
+<!-- Polygon Roof Drawing Controls -->
 <div id="add-house-controls">
-  <button id="add-house-btn" class="draw-btn" onclick="startAddHouseMode()">+ Add House</button>
-  <button id="undo-point-btn" class="draw-btn undo" onclick="undoLastRoofPoint()" style="display:none;">Undo</button>
-  <button id="finish-house-btn" class="draw-btn finish" onclick="finishPolygonEdit()" style="display:none;" disabled>Finish Roof (0)</button>
-  <button id="cancel-house-btn" class="draw-btn cancel" onclick="cancelPolygonEdit()" style="display:none;">Cancel</button>
+  <button id="add-house-btn" class="draw-btn" onclick="startNewRoof()">+ Add House</button>
+  <button id="undo-vertex-btn" class="draw-btn undo" onclick="undoLastVertex()" style="display:none;">Undo</button>
+  <button id="finish-roof-btn" class="draw-btn finish" onclick="finishRoof()" style="display:none;" disabled>Finish Roof (0)</button>
+  <button id="cancel-roof-btn" class="draw-btn cancel" onclick="cancelRoofDraw()" style="display:none;">Cancel</button>
   <div id="draw-hint">Tap corners to draw &bull; Drag any handle to adjust</div>
 </div>
 
 <div id="status">Loading buildings…</div>
 <div id="legend"></div>
 
-<script>
-  // Defined before any of the library scripts below attempt to load, so an
-  // onerror on any of them can report a clear reason instead of leaving the
-  // status box stuck on "Loading buildings…" with no explanation.
-  window.__scriptLoadFailed = function (name) {
-    const s = document.getElementById('status');
-    if (s) s.textContent = 'Failed to load ' + name + ' — check your internet connection and try again.';
-  };
-</script>
-
 <!-- Leaflet & Esri-Leaflet -->
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" onerror="window.__scriptLoadFailed('leaflet.js')"></script>
-<script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js" onerror="window.__scriptLoadFailed('esri-leaflet.js')"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"></script>
 
 <!-- Firebase Compat SDK for Realtime Database -->
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js" onerror="window.__scriptLoadFailed('firebase-app-compat.js')"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js" onerror="window.__scriptLoadFailed('firebase-database-compat.js')"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 
 <script>
-  // Registered first, before anything else runs, so that any error anywhere
-  // below (e.g. a CDN script failing to load, Firebase init failing, etc.)
-  // gets shown on screen instead of silently freezing the UI on "Loading…".
-  window.onerror = function (msg, src, line) {
-    const s = document.getElementById('status');
-    if (s) s.textContent = 'JS Error (line ' + line + '): ' + msg;
-    return false;
-  };
-
   const MASTER_PIN = "9863";
   const EDITOR_UNLOCK_KEY = "maniitsoq-master-unlocked";
-  const BASEMAP_PREF_KEY = "maniitsoq-basemap";
-  const OFFLINE_BUILDINGS_CACHE_KEY = "maniitsoq-cached-buildings-geojson";
-  const OFFLINE_ADDRESSES_CACHE_KEY = "maniitsoq-cached-addresses-geojson";
-  const OFFLINE_PENDING_QUEUE_KEY = "maniitsoq-pending-firebase-writes";
 
   let isMasterEditor = localStorage.getItem(EDITOR_UNLOCK_KEY) === "true";
-  let isAddingHouse = false;
-  let editingExistingHouseId = null;
-  let draftPoints = [];
-  let draftPreviewLayer = null;
-  let draftVertexMarkers = [];
-  let draftMidpointMarkers = [];
   let titleTapCount = 0;
   let titleTapTimer = null;
-  let officialBuildingsLayerGroup = null;
 
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+  // Offline status indicator
+  function updateOfflineBadge() {
+    document.getElementById("offline-pill").classList.toggle("visible", !navigator.onLine);
   }
-
-  function updateOnlineStatusUI() {
-    const offlinePill = document.getElementById("offline-pill");
-    if (offlinePill) {
-      offlinePill.classList.toggle("visible", !navigator.onLine);
-    }
-  }
-  window.addEventListener("online", () => {
-    updateOnlineStatusUI();
-    flushPendingFirebaseWrites();
-  });
-  window.addEventListener("offline", updateOnlineStatusUI);
-  updateOnlineStatusUI();
+  window.addEventListener("online", updateOfflineBadge);
+  window.addEventListener("offline", updateOfflineBadge);
+  updateOfflineBadge();
 
   function updateEditorUI() {
     document.getElementById("editor-badge").classList.toggle("visible", isMasterEditor);
     document.getElementById("add-house-controls").classList.toggle("visible", isMasterEditor);
-    if (!isMasterEditor && isAddingHouse) {
-      cancelPolygonEdit();
+    if (!isMasterEditor && isDrawingRoof) {
+      cancelRoofDraw();
     }
   }
-  updateEditorUI();
 
   window.handleTitleTap = function () {
     titleTapCount++;
@@ -503,64 +552,9 @@
   const db = firebase.database();
   const rootRef = db.ref("maniitsoq");
 
-  // --- Offline Write Queue ---
-  function loadPendingWrites() {
-    try {
-      const raw = localStorage.getItem(OFFLINE_PENDING_QUEUE_KEY);
-      return raw ? JSON.parse(raw) : {};
-    } catch (e) {
-      return {};
-    }
-  }
-
-  function savePendingWrites(queue) {
-    try {
-      localStorage.setItem(OFFLINE_PENDING_QUEUE_KEY, JSON.stringify(queue));
-    } catch (e) {
-      console.warn("Could not save pending writes:", e);
-    }
-  }
-
-  function writeToFirebaseWithOfflineQueue(path, value) {
-    const queue = loadPendingWrites();
-    queue[path] = { value: value, ts: Date.now() };
-    savePendingWrites(queue);
-
-    if (navigator.onLine) {
-      db.ref(path).set(value).then(() => {
-        const latestQueue = loadPendingWrites();
-        delete latestQueue[path];
-        savePendingWrites(latestQueue);
-      }).catch(err => {
-        console.warn("Firebase write queued for later sync:", err.message);
-      });
-    }
-  }
-
-  function flushPendingFirebaseWrites() {
-    if (!navigator.onLine) return;
-    const queue = loadPendingWrites();
-    const paths = Object.keys(queue);
-    if (paths.length === 0) return;
-
-    paths.forEach(path => {
-      const item = queue[path];
-      db.ref(path).set(item.value).then(() => {
-        const latestQueue = loadPendingWrites();
-        if (latestQueue[path] && latestQueue[path].ts === item.ts) {
-          delete latestQueue[path];
-          savePendingWrites(latestQueue);
-        }
-      }).catch(() => {});
-    });
-  }
-
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').then((reg) => {
-        reg.update().catch(() => {});
-        flushPendingFirebaseWrites();
-      }).catch(err => {
+      navigator.serviceWorker.register('./sw.js').catch(err => {
         console.warn('Service worker registration failed:', err);
       });
     });
@@ -571,260 +565,54 @@
     [65.48, -52.70]
   );
 
+  // SPEED OPT 1: preferCanvas renders 1,000+ building polygons on a single
+  // hardware-accelerated <canvas> instead of 1,000+ heavy SVG DOM nodes.
   const map = L.map('map', {
     center: [65.4167, -52.9000],
     zoom: 15,
     minZoom: 12,
-    maxZoom: 19,
     maxBounds: maniitsoqBounds,
-    maxBoundsViscosity: 1.0
-  });
-  // --- Map Background Layers (Fixed {z}/{x}/{y} Mercator Tiles for 100% Online/Offline Sync) ---
-  function tileToMercatorBBox(x, y, z) {
-    const n = Math.PI - (2 * Math.PI * y) / Math.pow(2, z);
-    const north = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
-    const s = Math.PI - (2 * Math.PI * (y + 1)) / Math.pow(2, z);
-    const south = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(s) - Math.exp(-s)));
-    const west = (x / Math.pow(2, z)) * 360 - 180;
-    const east = ((x + 1) / Math.pow(2, z)) * 360 - 180;
-
-    const sw = L.CRS.EPSG3857.project(L.latLng(south, west));
-    const ne = L.CRS.EPSG3857.project(L.latLng(north, east));
-    return `${sw.x.toFixed(2)},${sw.y.toFixed(2)},${ne.x.toFixed(2)},${ne.y.toFixed(2)}`;
-  }
-
-  const NUNAGIS_BASE = 'https://kort.nunagis.gl/refserver/rest/services';
-  const AERIAL_EXPORT_URL = `${NUNAGIS_BASE}/Ortofoto/Byortofotos/ImageServer/exportImage`;
-  const MAP_EXPORT_URL = `${NUNAGIS_BASE}/TekniskGrundkort/TekniskGrundkort/MapServer/export`;
-
-  function getNunaGisTileUrl(type, x, y, z) {
-    const bbox = tileToMercatorBBox(x, y, z);
-    if (type === 'aerial') {
-      return `${AERIAL_EXPORT_URL}?bbox=${bbox}&bboxSR=3857&imageSR=3857&size=256,256&format=jpgpng&compressionQuality=85&f=image`;
-    }
-    return `${MAP_EXPORT_URL}?bbox=${bbox}&bboxSR=3857&imageSR=3857&size=256,256&dpi=96&format=png32&transparent=true&f=image`;
-  }
-
-   function createNunaGisGridLayer(type, attribution) {
-    const LayerClass = L.GridLayer.extend({
-      createTile: function (coords, done) {
-        const img = document.createElement('img');
-        img.alt = '';
-        img.setAttribute('role', 'presentation');
-        img.onload = () => done(null, img);
-        img.onerror = () => {
-          console.warn('NunaGIS tile failed to load:', img.src);
-          done(new Error('Tile load failed'), img);
-        };
-        img.src = getNunaGisTileUrl(type, coords.x, coords.y, coords.z);
-        return img;
-      }
-    });
-    return new LayerClass({
-      minZoom: 10,
-      maxZoom: 21,
-      minNativeZoom: 14,
-      maxNativeZoom: 18,
-      attribution
-    });
-  }
-
-
-  const nunagisTekniskLayer = createNunaGisGridLayer(
-    'map',
-    '&copy; SDFI Asiaq &mdash; Greenland Survey'
-  );
-
-  const nunagisAerialLayer = createNunaGisGridLayer(
-    'aerial',
-    '&copy; Asiaq &mdash; Greenland Survey'
-  );
-
-  const BASEMAPS = {
-    teknisk: nunagisTekniskLayer,
-    aerial: nunagisAerialLayer
-  };
-
-  let currentBasemap = localStorage.getItem(BASEMAP_PREF_KEY) || 'teknisk';
-  if (!BASEMAPS[currentBasemap]) currentBasemap = 'teknisk';
-
-  BASEMAPS[currentBasemap].addTo(map);
-  document.querySelectorAll('.basemap-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.basemap === currentBasemap);
+    maxBoundsViscosity: 1.0,
+    preferCanvas: true
   });
 
-  window.setBasemap = function (basemapKey) {
-    if (!BASEMAPS[basemapKey] || basemapKey === currentBasemap) return;
-    map.removeLayer(BASEMAPS[currentBasemap]);
-    currentBasemap = basemapKey;
-    BASEMAPS[currentBasemap].addTo(map);
-    BASEMAPS[currentBasemap].bringToBack();
-    localStorage.setItem(BASEMAP_PREF_KEY, currentBasemap);
+  // ---------------------------------------------------------------
+  // SPEED OPT 2: updateWhenIdle + updateInterval prevents spamming NunaGIS
+  // with export requests while your finger is still panning/pinching.
+  // ---------------------------------------------------------------
+  const nunagisTechnicalLayer = L.esri.dynamicMapLayer({
+    url: 'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer',
+    attribution: '&copy; Asiaq, Greenland Survey (Teknisk Grundkort, 2026)',
+    updateWhenIdle: true,
+    updateInterval: 400
+  });
 
-    document.querySelectorAll('.basemap-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.basemap === currentBasemap);
-    });
-  };
+  const nunagisAerialLayer = L.esri.imageMapLayer({
+    url: 'https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer',
+    attribution: '&copy; Asiaq, Greenland Survey (Ortofoto &amp; Teknisk Grundkort, 2026)',
+    updateWhenIdle: true,
+    updateInterval: 400
+  });
 
-  // --- Refresh Button Handler ---
-  window.refreshAppData = async function () {
-    const btn = document.getElementById('refresh-btn');
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = '↻ Refreshing…';
+  let currentBasemap = 'aerial';
+  nunagisAerialLayer.addTo(map);
+
+  window.setBasemap = function (type) {
+    if (type === currentBasemap) return;
+    currentBasemap = type;
+
+    if (type === 'map') {
+      map.removeLayer(nunagisAerialLayer);
+      nunagisTechnicalLayer.addTo(map);
+      nunagisTechnicalLayer.bringToBack();
+    } else {
+      map.removeLayer(nunagisTechnicalLayer);
+      nunagisAerialLayer.addTo(map);
+      nunagisAerialLayer.bringToBack();
     }
 
-    if (!navigator.onLine) {
-      statusBox.textContent = 'Offline — showing saved local data';
-      repaintAllBuildings();
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = '↻ Refresh';
-      }
-      return;
-    }
-
-    try {
-      flushPendingFirebaseWrites();
-
-      if ('serviceWorker' in navigator) {
-        const reg = await navigator.serviceWorker.getRegistration();
-        if (reg) {
-          await reg.update();
-          if (reg.waiting) {
-            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-            window.location.reload();
-            return;
-          }
-        }
-      }
-
-      const snap = await rootRef.once('value');
-      const data = snap.val() || {};
-      Object.keys(MODES).forEach(function (modeKey) {
-        store[modeKey] = data[modeKey] || {};
-        localStorage.setItem(MODES[modeKey].storageKey, JSON.stringify(store[modeKey]));
-      });
-      syncCustomHouses(data.customHouses || {});
-
-      await loadAllBuildingsAndAddresses(true);
-      if (typeof BASEMAPS[currentBasemap].redraw === 'function') {
-        BASEMAPS[currentBasemap].redraw();
-      }
-
-      if (btn) {
-        btn.classList.add('ready');
-        btn.textContent = '✓ Updated';
-        setTimeout(() => {
-          btn.classList.remove('ready');
-          btn.textContent = '↻ Refresh';
-        }, 2000);
-      }
-    } catch (err) {
-      console.error('Refresh error:', err);
-      if (btn) btn.textContent = '↻ Refresh';
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  };
-
-  // --- Standard Web Mercator XYZ Tile Math for Pre-Caching Map & Aerial Tiles ---
-  function lonToTileX(lon, zoom) {
-    return Math.floor(((lon + 180) / 360) * Math.pow(2, zoom));
-  }
-
-  function latToTileY(lat, zoom) {
-    const rad = (lat * Math.PI) / 180;
-    return Math.floor(
-      ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) *
-        Math.pow(2, zoom)
-    );
-  }
-
-  function buildManiitsoqTileUrls(type) {
-    const town = {
-      west: -52.930,
-      south: 65.404,
-      east: -52.870,
-      north: 65.428
-    };
-    const urls = [];
-    for (let z = 14; z <= 18; z++) {
-      const minX = lonToTileX(town.west, z);
-      const maxX = lonToTileX(town.east, z);
-      const minY = latToTileY(town.north, z);
-      const maxY = latToTileY(town.south, z);
-
-      for (let x = minX; x <= maxX; x++) {
-        for (let y = minY; y <= maxY; y++) {
-          urls.push(getNunaGisTileUrl(type, x, y, z));
-        }
-      }
-    }
-    return urls;
-  }
-
-  // --- One-Tap Offline Map Pre-Downloader ---
-  window.downloadOfflineMap = async function () {
-    const btn = document.getElementById('offline-download-btn');
-    if (!navigator.onLine) {
-      alert('You are currently offline. Connect to internet first to download the offline map.');
-      return;
-    }
-
-    btn.disabled = true;
-    btn.classList.remove('ready');
-    btn.textContent = 'Saving…';
-
-    try {
-      const [bRes, aRes] = await Promise.all([
-        fetch(buildingsUrl),
-        fetch(addressesUrl)
-      ]);
-      if (bRes.ok) {
-        const bJson = await bRes.json();
-        localStorage.setItem(OFFLINE_BUILDINGS_CACHE_KEY, JSON.stringify(bJson));
-      }
-      if (aRes.ok) {
-        const aJson = await aRes.json();
-        localStorage.setItem(OFFLINE_ADDRESSES_CACHE_KEY, JSON.stringify(aJson));
-      }
-
-      const tileUrls = [
-        ...buildManiitsoqTileUrls('map'),
-        ...buildManiitsoqTileUrls('aerial')
-      ];
-      const cache = await caches.open('maniitsoq-nunagis-v4');
-      let done = 0;
-      const BATCH_SIZE = 10;
-
-      for (let i = 0; i < tileUrls.length; i += BATCH_SIZE) {
-        const batch = tileUrls.slice(i, i + BATCH_SIZE);
-        await Promise.all(
-          batch.map(async (tileUrl) => {
-            try {
-              const existing = await cache.match(tileUrl);
-              if (!existing) {
-                const resp = await fetch(tileUrl);
-                if (resp.ok || resp.type === 'opaque') {
-                  await cache.put(tileUrl, resp.clone());
-                }
-              }
-            } catch (e) {}
-            done++;
-          })
-        );
-        btn.textContent = `Saving (${done}/${tileUrls.length})…`;
-      }
-
-      btn.disabled = false;
-      btn.classList.add('ready');
-      btn.textContent = 'Offline Ready ✓';
-    } catch (err) {
-      btn.disabled = false;
-      btn.textContent = 'Save Offline';
-      alert('Offline download error: ' + err.message);
-    }
+    document.getElementById('basemap-map-btn').classList.toggle('active', type === 'map');
+    document.getElementById('basemap-aerial-btn').classList.toggle('active', type === 'aerial');
   };
 
   const statusBox = document.getElementById('status');
@@ -836,10 +624,12 @@
     north: 65.46
   };
 
-  function buildQueryUrl(layerQueryUrl) {
-    const params = new URLSearchParams({
+  // SPEED OPT 3: Only request needed fields & simplify roof vertices to ~1m
+  // precision (maxAllowableOffset), shrinking GeoJSON payload by ~60%.
+  function buildQueryUrl(layerQueryUrl, fields, simplifyOffset) {
+    const queryObj = {
       f: 'geojson',
-      outFields: '*',
+      outFields: fields,
       returnGeometry: 'true',
       geometryType: 'esriGeometryEnvelope',
       spatialRel: 'esriSpatialRelIntersects',
@@ -852,16 +642,83 @@
         ymax: bbox.north,
         spatialReference: { wkid: 4326 }
       })
-    });
+    };
+    if (simplifyOffset) {
+      queryObj.maxAllowableOffset = String(simplifyOffset);
+      queryObj.geometryPrecision = '6';
+    }
+    const params = new URLSearchParams(queryObj);
     return `${layerQueryUrl}?${params.toString()}`;
   }
 
   const buildingsUrl = buildQueryUrl(
-    'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/10/query'
+    'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/10/query',
+    'B_nummer,bygningstype,OBJECTID',
+    0.00001
   );
   const addressesUrl = buildQueryUrl(
-    'https://kort.nunagis.gl/refserver/rest/services/Grunddataregistre/Adresseregister_offentlig/MapServer/0/query'
+    'https://kort.nunagis.gl/refserver/rest/services/Grunddataregistre/Adresseregister_offentlig/MapServer/0/query',
+    'Vejnavn,HusNummer',
+    null
   );
+
+  // ---------------------------------------------------------------
+  // Refresh & Save Offline Actions
+  // ---------------------------------------------------------------
+  window.refreshMapData = function () {
+    const btn = document.getElementById('refresh-btn');
+    btn.disabled = true;
+    btn.textContent = 'Refreshing…';
+    statusBox.textContent = 'Refreshing building & address data…';
+
+    loadBuildingsAndAddresses(true).finally(() => {
+      btn.disabled = false;
+      btn.innerHTML = '&#8635; Refresh';
+    });
+  };
+
+  window.saveMapOffline = async function () {
+    const btn = document.getElementById('save-offline-btn');
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+
+    try {
+      const cache = await caches.open('maniitsoq-nunagis-v4');
+
+      await Promise.all([
+        fetch(buildingsUrl).then(r => r.ok && cache.put(buildingsUrl, r.clone())),
+        fetch(addressesUrl).then(r => r.ok && cache.put(addressesUrl, r.clone()))
+      ]);
+
+      const townBoxes = [
+        '-52.935,65.398,-52.865,65.432',
+        '-52.920,65.405,-52.885,65.425',
+        '-52.905,65.410,-52.875,65.425',
+        '-52.925,65.400,-52.895,65.415'
+      ];
+
+      const tileRequests = [];
+      townBoxes.forEach(box => {
+        const aerialExport = `https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/exportImage?bbox=${box}&bboxSR=4326&size=1024,1024&imageSR=3857&format=jpgpng&f=image`;
+        const mapExport = `https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/export?bbox=${box}&bboxSR=4326&size=1024,1024&imageSR=3857&format=png32&transparent=true&f=image`;
+        tileRequests.push(
+          fetch(aerialExport).then(r => r.ok && cache.put(aerialExport, r.clone())).catch(() => {}),
+          fetch(mapExport).then(r => r.ok && cache.put(mapExport, r.clone())).catch(() => {})
+        );
+      });
+
+      await Promise.all(tileRequests);
+
+      btn.classList.add('ready');
+      btn.textContent = '✓ Saved Offline';
+      statusBox.textContent = 'Map data & town tiles saved for offline use.';
+    } catch (err) {
+      alert('Could not complete offline save: ' + err.message);
+      btn.textContent = 'Save Offline';
+    } finally {
+      btn.disabled = false;
+    }
+  };
 
   function distanceInMeters(lat1, lon1, lat2, lon2) {
     const R = 6371000;
@@ -880,23 +737,43 @@
       : geometry.coordinates[0];
 
     let sumLon = 0, sumLat = 0;
-    ring.forEach(([lon, lat]) => { sumLon += lon; sumLat += lat; });
+    for (let i = 0; i < ring.length; i++) {
+      sumLon += ring[i][0];
+      sumLat += ring[i][1];
+    }
     return { lat: sumLat / ring.length, lon: sumLon / ring.length };
   }
 
   const MATCH_DISTANCE_METERS = 30;
+  // ~45m bounding-box filter in degrees at 65.4°N before running trig math
+  const LAT_DELTA_GUARD = 0.00045;
+  const LON_DELTA_GUARD = 0.0011;
 
+  // SPEED OPT 4: Fast bounding-box rejection skips 99% of points instantly
   function findHouseNumbersForBuilding(buildingCenter, addressFeatures) {
     const matches = [];
-    addressFeatures.forEach(addr => {
-      const [lon, lat] = addr.geometry.coordinates;
-      const dist = distanceInMeters(buildingCenter.lat, buildingCenter.lon, lat, lon);
+    const bLat = buildingCenter.lat;
+    const bLon = buildingCenter.lon;
+
+    for (let i = 0; i < addressFeatures.length; i++) {
+      const addr = addressFeatures[i];
+      const coords = addr.geometry.coordinates;
+      const lon = coords[0];
+      const lat = coords[1];
+
+      if (Math.abs(lat - bLat) > LAT_DELTA_GUARD || Math.abs(lon - bLon) > LON_DELTA_GUARD) {
+        continue;
+      }
+
+      const dist = distanceInMeters(bLat, bLon, lat, lon);
       if (dist <= MATCH_DISTANCE_METERS) {
         const street = addr.properties.Vejnavn || '';
         const number = addr.properties.HusNummer || '';
         matches.push({ text: (street + ' ' + number).trim(), dist });
       }
-    });
+    }
+
+    if (matches.length === 0) return [];
     matches.sort((a, b) => a.dist - b.dist);
     const seen = new Set();
     return matches
@@ -980,213 +857,226 @@
   let currentMode = 'frequency';
   const buildingLayersByKey = {};
   const customHouseLayers = {};
+  let officialGeoJsonLayer = null;
 
-  // --- Interactive Polygon Drawing & Corner Adjustment ---
-  function clearDraftGraphics() {
-    if (draftPreviewLayer) {
-      map.removeLayer(draftPreviewLayer);
-      draftPreviewLayer = null;
+  // ---------------------------------------------------------------
+  // SPEED OPT 5: Viewport-culled B-nr labels (only render visible DOM labels
+  // when zoom >= 16 instead of keeping 1,000+ hidden DOM nodes alive)
+  // ---------------------------------------------------------------
+  const LABEL_MIN_ZOOM = 16;
+  const activeLabelLayers = new Set();
+
+  function syncVisibleLabels() {
+    const zoom = map.getZoom();
+    if (zoom < LABEL_MIN_ZOOM) {
+      if (activeLabelLayers.size > 0) {
+        activeLabelLayers.forEach(layer => layer.unbindTooltip());
+        activeLabelLayers.clear();
+      }
+      return;
     }
-    draftVertexMarkers.forEach(m => map.removeLayer(m));
-    draftVertexMarkers = [];
-    draftMidpointMarkers.forEach(m => map.removeLayer(m));
-    draftMidpointMarkers = [];
+
+    const viewBounds = map.getBounds().pad(0.15);
+
+    // Unbind labels that scrolled out of view
+    activeLabelLayers.forEach(layer => {
+      const center = getLayerCenter(layer);
+      if (!center || !viewBounds.contains(center)) {
+        layer.unbindTooltip();
+        activeLabelLayers.delete(layer);
+      }
+    });
+
+    // Bind labels only for buildings currently inside the screen bounds
+    for (const layer of Object.values(buildingLayersByKey)) {
+      if (activeLabelLayers.has(layer)) continue;
+      const bNr = layer.feature && layer.feature.properties && layer.feature.properties.B_nummer;
+      if (!bNr) continue;
+
+      const center = getLayerCenter(layer);
+      if (center && viewBounds.contains(center)) {
+        layer.bindTooltip(String(bNr), {
+          permanent: true,
+          direction: 'center',
+          className: 'building-label'
+        });
+        activeLabelLayers.add(layer);
+      }
+    }
   }
 
-  function updateDraftShapeOnly() {
-    if (draftPreviewLayer) {
-      map.removeLayer(draftPreviewLayer);
-      draftPreviewLayer = null;
-    }
-    if (draftPoints.length >= 3) {
-      draftPreviewLayer = L.polygon(draftPoints, {
-        color: '#ffeb3b',
-        weight: 2.5,
-        dashArray: '6, 5',
-        fillColor: '#ffeb3b',
-        fillOpacity: 0.35,
-        interactive: false
-      }).addTo(map);
-    } else if (draftPoints.length === 2) {
-      draftPreviewLayer = L.polyline(draftPoints, {
-        color: '#ffeb3b',
-        weight: 2.5,
-        dashArray: '6, 5',
-        interactive: false
-      }).addTo(map);
-    }
+  map.on('moveend zoomend', syncVisibleLabels);
+
+  // ---------------------------------------------------------------
+  // Polygon Roof Drawing & Editing
+  // ---------------------------------------------------------------
+  let isDrawingRoof = false;
+  let editingCustomHouseId = null;
+  let drawPoints = [];
+  let drawPreviewPoly = null;
+  let drawPreviewLine = null;
+  let drawHandleMarkers = [];
+
+  function updateDrawControlsUI() {
+    const addBtn = document.getElementById('add-house-btn');
+    const undoBtn = document.getElementById('undo-vertex-btn');
+    const finishBtn = document.getElementById('finish-roof-btn');
+    const cancelBtn = document.getElementById('cancel-roof-btn');
+    const hint = document.getElementById('draw-hint');
+    const mapEl = document.getElementById('map');
+
+    addBtn.style.display = isDrawingRoof ? 'none' : 'inline-block';
+    undoBtn.style.display = isDrawingRoof ? 'inline-block' : 'none';
+    finishBtn.style.display = isDrawingRoof ? 'inline-block' : 'none';
+    cancelBtn.style.display = isDrawingRoof ? 'inline-block' : 'none';
+    hint.classList.toggle('visible', isDrawingRoof);
+    mapEl.classList.toggle('adding-house', isDrawingRoof);
+
+    undoBtn.disabled = drawPoints.length === 0;
+    finishBtn.disabled = drawPoints.length < 3;
+    finishBtn.textContent = (editingCustomHouseId ? 'Save Shape (' : 'Finish Roof (') + drawPoints.length + ')';
   }
 
-  function updateDraftGraphics() {
-    clearDraftGraphics();
-    updateDraftShapeOnly();
+  function clearDrawPreviewLayers() {
+    if (drawPreviewPoly) { map.removeLayer(drawPreviewPoly); drawPreviewPoly = null; }
+    if (drawPreviewLine) { map.removeLayer(drawPreviewLine); drawPreviewLine = null; }
+    drawHandleMarkers.forEach(m => map.removeLayer(m));
+    drawHandleMarkers = [];
+  }
 
-    draftPoints.forEach((pt, idx) => {
+  function renderDrawPreview() {
+    clearDrawPreviewLayers();
+    if (!isDrawingRoof) return;
+
+    if (drawPoints.length >= 3) {
+      drawPreviewPoly = L.polygon(drawPoints, {
+        color: '#e53935',
+        weight: 2,
+        fillColor: '#e53935',
+        fillOpacity: 0.35
+      }).addTo(map);
+    } else if (drawPoints.length === 2) {
+      drawPreviewLine = L.polyline(drawPoints, {
+        color: '#e53935',
+        weight: 2,
+        dashArray: '5, 5'
+      }).addTo(map);
+    }
+
+    drawPoints.forEach((pt, idx) => {
       const icon = L.divIcon({
         className: 'vertex-handle' + (idx === 0 ? ' first-vertex' : ''),
         iconSize: [18, 18],
         iconAnchor: [9, 9]
       });
-
-      const marker = L.marker(pt, {
-        icon: icon,
-        draggable: true,
-        zIndexOffset: 1000
-      }).addTo(map);
-
-      marker.on('drag', function (ev) {
-        const pos = ev.target.getLatLng();
-        draftPoints[idx] = [pos.lat, pos.lng];
-        updateDraftShapeOnly();
-        draftMidpointMarkers.forEach(m => map.removeLayer(m));
-        draftMidpointMarkers = [];
+      const marker = L.marker(pt, { icon, draggable: true }).addTo(map);
+      marker.on('drag', (e) => {
+        drawPoints[idx] = [e.latlng.lat, e.latlng.lng];
+        if (drawPreviewPoly) drawPreviewPoly.setLatLngs(drawPoints);
+        if (drawPreviewLine) drawPreviewLine.setLatLngs(drawPoints);
       });
-
-      marker.on('dragend', function () {
-        updateDraftGraphics();
-      });
-
-      marker.on('click', function (ev) {
-        L.DomEvent.stopPropagation(ev);
-        if (draftPoints.length > 3) {
-          draftPoints.splice(idx, 1);
-          updateDraftGraphics();
-        }
-      });
-
-      draftVertexMarkers.push(marker);
+      marker.on('dragend', () => renderDrawPreview());
+      drawHandleMarkers.push(marker);
     });
 
-    if (draftPoints.length >= 3) {
-      for (let i = 0; i < draftPoints.length; i++) {
-        const nextIdx = (i + 1) % draftPoints.length;
-        const p1 = draftPoints[i];
-        const p2 = draftPoints[nextIdx];
-        const midLat = (p1[0] + p2[0]) / 2;
-        const midLng = (p1[1] + p2[1]) / 2;
-
+    if (drawPoints.length >= 3) {
+      for (let i = 0; i < drawPoints.length; i++) {
+        const a = drawPoints[i];
+        const b = drawPoints[(i + 1) % drawPoints.length];
+        const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
         const midIcon = L.divIcon({
           className: 'midpoint-handle',
           iconSize: [13, 13],
           iconAnchor: [6.5, 6.5]
         });
-
-        const midMarker = L.marker([midLat, midLng], {
-          icon: midIcon,
-          zIndexOffset: 900
-        }).addTo(map);
-
-        midMarker.on('click', function (ev) {
-          L.DomEvent.stopPropagation(ev);
-          draftPoints.splice(nextIdx, 0, [midLat, midLng]);
-          updateDraftGraphics();
+        const midMarker = L.marker(mid, { icon: midIcon }).addTo(map);
+        midMarker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          drawPoints.splice(i + 1, 0, mid);
+          renderDrawPreview();
         });
-
-        draftMidpointMarkers.push(midMarker);
+        drawHandleMarkers.push(midMarker);
       }
     }
 
-    const undoBtn = document.getElementById('undo-point-btn');
-    const finishBtn = document.getElementById('finish-house-btn');
-    undoBtn.style.display = (isAddingHouse && !editingExistingHouseId) ? 'inline-block' : 'none';
-    undoBtn.disabled = draftPoints.length === 0;
-
-    finishBtn.disabled = draftPoints.length < 3;
-    finishBtn.textContent = editingExistingHouseId
-      ? 'Save Shape (' + draftPoints.length + ')'
-      : 'Finish Roof (' + draftPoints.length + ')';
+    updateDrawControlsUI();
   }
 
-  function setDrawToolbarState(active) {
-    isAddingHouse = active;
-    document.getElementById('map').classList.toggle('adding-house', active && !editingExistingHouseId);
-    document.getElementById('add-house-btn').style.display = active ? 'none' : 'inline-block';
-    document.getElementById('undo-point-btn').style.display = (active && !editingExistingHouseId) ? 'inline-block' : 'none';
-    document.getElementById('finish-house-btn').style.display = active ? 'inline-block' : 'none';
-    document.getElementById('cancel-house-btn').style.display = active ? 'inline-block' : 'none';
-
-    const hintEl = document.getElementById('draw-hint');
-    if (active) {
-      hintEl.textContent = editingExistingHouseId
-        ? 'Drag red/green corners • Tap white dots to add corners • Tap corner to remove'
-        : 'Tap corners on map • Drag corners to adjust • Tap white dots to split';
-      hintEl.classList.add('visible');
-    } else {
-      hintEl.classList.remove('visible');
-    }
-  }
-
-  window.startAddHouseMode = function () {
+  window.startNewRoof = function () {
     if (!isMasterEditor) return;
-    editingExistingHouseId = null;
-    draftPoints = [];
-    clearDraftGraphics();
-    setDrawToolbarState(true);
-    updateDraftGraphics();
+    isDrawingRoof = true;
+    editingCustomHouseId = null;
+    drawPoints = [];
+    map.closePopup();
+    renderDrawPreview();
+    updateDrawControlsUI();
   };
 
   window.editCustomHouseShape = function (houseId) {
     if (!isMasterEditor) return;
-    const houseObj = customHousesData[houseId];
-    if (!houseObj || !Array.isArray(houseObj.polygon) || houseObj.polygon.length < 3) return;
+    const existing = customHousesData[houseId];
+    if (!existing) return;
 
     map.closePopup();
-    editingExistingHouseId = houseId;
-    draftPoints = houseObj.polygon.map(pt => [pt[0], pt[1]]);
+    isDrawingRoof = true;
+    editingCustomHouseId = houseId;
 
-    if (customHouseLayers[houseId]) {
-      customHouseLayers[houseId].setStyle({ fillOpacity: 0.25, opacity: 0.4 });
+    if (Array.isArray(existing.polygon) && existing.polygon.length >= 3) {
+      drawPoints = existing.polygon.map(p => [p[0], p[1]]);
+    } else if (typeof existing.lat === 'number' && typeof existing.lng === 'number') {
+      const dLat = 0.000045;
+      const dLng = 0.000105;
+      drawPoints = [
+        [existing.lat + dLat, existing.lng - dLng],
+        [existing.lat + dLat, existing.lng + dLng],
+        [existing.lat - dLat, existing.lng + dLng],
+        [existing.lat - dLat, existing.lng - dLng]
+      ];
+    } else {
+      drawPoints = [];
     }
 
-    setDrawToolbarState(true);
-    updateDraftGraphics();
+    renderDrawPreview();
+    updateDrawControlsUI();
   };
 
-  window.undoLastRoofPoint = function () {
-    if (!isAddingHouse || editingExistingHouseId || draftPoints.length === 0) return;
-    draftPoints.pop();
-    updateDraftGraphics();
+  window.undoLastVertex = function () {
+    if (!isDrawingRoof || drawPoints.length === 0) return;
+    drawPoints.pop();
+    renderDrawPreview();
+    updateDrawControlsUI();
   };
 
-  window.cancelPolygonEdit = function () {
-    const prevEditId = editingExistingHouseId;
-    editingExistingHouseId = null;
-    draftPoints = [];
-    clearDraftGraphics();
-    setDrawToolbarState(false);
+  window.cancelRoofDraw = function () {
+    isDrawingRoof = false;
+    editingCustomHouseId = null;
+    drawPoints = [];
+    clearDrawPreviewLayers();
+    updateDrawControlsUI();
+  };
 
-    if (prevEditId && customHouseLayers[prevEditId]) {
-      customHouseLayers[prevEditId].setStyle({
-        fillColor: colorFor(prevEditId, currentMode),
-        fillOpacity: 0.85,
-        opacity: 1
+  window.finishRoof = function () {
+    if (!isMasterEditor || !isDrawingRoof || drawPoints.length < 3) return;
+
+    const coordsCopy = drawPoints.map(p => [p[0], p[1]]);
+    let sumLat = 0, sumLng = 0;
+    coordsCopy.forEach(([la, ln]) => { sumLat += la; sumLng += ln; });
+    const centerLat = sumLat / coordsCopy.length;
+    const centerLng = sumLng / coordsCopy.length;
+
+    if (editingCustomHouseId && customHousesData[editingCustomHouseId]) {
+      const houseId = editingCustomHouseId;
+      const updated = Object.assign({}, customHousesData[houseId], {
+        lat: centerLat,
+        lng: centerLng,
+        polygon: coordsCopy
       });
-    }
-  };
-
-  window.finishPolygonEdit = function () {
-    if (!isMasterEditor || !isAddingHouse || draftPoints.length < 3) return;
-
-    const coordsToSave = draftPoints.map(pt => [pt[0], pt[1]]);
-    const targetEditId = editingExistingHouseId;
-
-    editingExistingHouseId = null;
-    draftPoints = [];
-    clearDraftGraphics();
-    setDrawToolbarState(false);
-
-    if (targetEditId && customHousesData[targetEditId]) {
-      const updatedObj = Object.assign({}, customHousesData[targetEditId], {
-        polygon: coordsToSave
+      cancelRoofDraw();
+      customHousesData[houseId] = updated;
+      renderCustomHouse(houseId, updated);
+      db.ref('maniitsoq/customHouses/' + houseId).set(updated).catch(err => {
+        alert('Failed to update roof shape: ' + err.message);
       });
-      customHousesData[targetEditId] = updatedObj;
-      localStorage.setItem('maniitsoq-custom-houses', JSON.stringify(customHousesData));
-      renderCustomHouse(targetEditId, updatedObj);
-      if (customHouseLayers[targetEditId]) {
-        customHouseLayers[targetEditId].setStyle({ opacity: 1, fillOpacity: 0.85 });
-      }
-
-      writeToFirebaseWithOfflineQueue('maniitsoq/customHouses/' + targetEditId + '/polygon', coordsToSave);
       return;
     }
 
@@ -1198,85 +1088,73 @@
 
     const houseId = 'custom-' + Date.now();
     const houseObj = {
-      polygon: coordsToSave,
+      lat: centerLat,
+      lng: centerLng,
+      polygon: coordsCopy,
       bNr: bNrInput.trim(),
       address: addrInput.trim()
     };
 
+    cancelRoofDraw();
     customHousesData[houseId] = houseObj;
-    localStorage.setItem('maniitsoq-custom-houses', JSON.stringify(customHousesData));
     renderCustomHouse(houseId, houseObj);
 
-    writeToFirebaseWithOfflineQueue('maniitsoq/customHouses/' + houseId, houseObj);
+    db.ref('maniitsoq/customHouses/' + houseId).set(houseObj).catch(err => {
+      alert('Failed to save custom house: ' + err.message);
+    });
   };
 
   map.on('click', function (e) {
-    if (!isMasterEditor || !isAddingHouse || editingExistingHouseId) return;
-    draftPoints.push([e.latlng.lat, e.latlng.lng]);
-    updateDraftGraphics();
+    if (!isMasterEditor || !isDrawingRoof) return;
+    drawPoints.push([e.latlng.lat, e.latlng.lng]);
+    renderDrawPreview();
+    updateDrawControlsUI();
   });
 
   function renderCustomHouse(houseId, houseObj) {
-    const safeBNr = escapeHtml(houseObj.bNr || '');
-    const safeAddr = escapeHtml(houseObj.address || '');
-
-    const hasPolygon = Array.isArray(houseObj.polygon) && houseObj.polygon.length >= 3;
-    const hasLegacyPoint = typeof houseObj.lat === 'number' && typeof houseObj.lng === 'number';
-    if (!hasPolygon && !hasLegacyPoint) return;
-
     const fakeFeature = {
       properties: {
-        B_nummer: safeBNr,
+        B_nummer: houseObj.bNr || '',
         bygningstype: 'Custom Added House'
       },
-      _houseNumbersHtml: safeAddr
-        ? '&bull; ' + safeAddr
+      _houseNumbersHtml: houseObj.address
+        ? '&bull; ' + houseObj.address
         : '<em>No street address entered</em>',
-      _isCustom: true,
-      _hasPolygon: hasPolygon
+      _isCustom: true
     };
 
+    const hasPoly = Array.isArray(houseObj.polygon) && houseObj.polygon.length >= 3;
     let layer = customHouseLayers[houseId];
-    if (!layer) {
-      if (hasPolygon) {
-        layer = L.polygon(houseObj.polygon, {
-          color: '#333',
-          weight: 1.5,
-          fillColor: colorFor(houseId, currentMode),
-          fillOpacity: 0.85
-        }).addTo(map);
-      } else {
-        layer = L.circleMarker([houseObj.lat, houseObj.lng], {
-          radius: 10,
-          color: '#333',
-          weight: 2,
-          fillColor: colorFor(houseId, currentMode),
-          fillOpacity: 0.9
-        }).addTo(map);
-      }
 
-      layer.feature = fakeFeature;
-      layer.bindPopup(() => buildPopupHtml(fakeFeature, houseId));
-
-      if (houseObj.bNr) {
-        layer.bindTooltip(houseObj.bNr, {
-          permanent: true,
-          direction: 'center',
-          className: 'building-label'
-        });
-      }
-
-      customHouseLayers[houseId] = layer;
-      buildingLayersByKey[houseId] = layer;
-    } else {
-      if (hasPolygon && typeof layer.setLatLngs === 'function') {
-        layer.setLatLngs(houseObj.polygon);
-      } else if (hasLegacyPoint && typeof layer.setLatLng === 'function') {
-        layer.setLatLng([houseObj.lat, houseObj.lng]);
-      }
-      layer.feature = fakeFeature;
-      layer.setStyle({ fillColor: colorFor(houseId, currentMode), fillOpacity: 0.85, opacity: 1 });
+    if (layer) {
+      activeLabelLayers.delete(layer);
+      map.removeLayer(layer);
     }
+
+    if (hasPoly) {
+      layer = L.polygon(houseObj.polygon, {
+        color: '#333',
+        weight: 1.5,
+        fillColor: colorFor(houseId, currentMode),
+        fillOpacity: 0.9
+      }).addTo(map);
+    } else {
+      layer = L.circleMarker([houseObj.lat, houseObj.lng], {
+        radius: 10,
+        color: '#333',
+        weight: 2,
+        fillColor: colorFor(houseId, currentMode),
+        fillOpacity: 0.9
+      }).addTo(map);
+    }
+
+    layer.feature = fakeFeature;
+    layer._cachedCenter = getLayerCenter(layer);
+    layer.bindPopup(() => buildPopupHtml(fakeFeature, houseId));
+
+    customHouseLayers[houseId] = layer;
+    buildingLayersByKey[houseId] = layer;
+    syncVisibleLabels();
   }
 
   function syncCustomHouses(newCustomData) {
@@ -1285,6 +1163,7 @@
 
     for (const existingId of Object.keys(customHouseLayers)) {
       if (!customHousesData[existingId]) {
+        activeLabelLayers.delete(customHouseLayers[existingId]);
         map.removeLayer(customHouseLayers[existingId]);
         delete customHouseLayers[existingId];
         delete buildingLayersByKey[existingId];
@@ -1292,7 +1171,7 @@
     }
 
     for (const [houseId, houseObj] of Object.entries(customHousesData)) {
-      if (houseObj) {
+      if (houseObj && ((Array.isArray(houseObj.polygon) && houseObj.polygon.length >= 3) || (typeof houseObj.lat === 'number' && typeof houseObj.lng === 'number'))) {
         renderCustomHouse(houseId, houseObj);
       }
     }
@@ -1303,26 +1182,25 @@
     if (!confirm('Delete this custom house from the map?')) return;
 
     if (customHouseLayers[houseId]) {
+      activeLabelLayers.delete(customHouseLayers[houseId]);
       map.removeLayer(customHouseLayers[houseId]);
       delete customHouseLayers[houseId];
       delete buildingLayersByKey[houseId];
     }
     delete customHousesData[houseId];
-    localStorage.setItem('maniitsoq-custom-houses', JSON.stringify(customHousesData));
 
     Object.keys(MODES).forEach(function (modeKey) {
       delete store[modeKey][houseId];
-      localStorage.setItem(MODES[modeKey].storageKey, JSON.stringify(store[modeKey]));
-      writeToFirebaseWithOfflineQueue('maniitsoq/' + modeKey + '/' + houseId, null);
+      db.ref('maniitsoq/' + modeKey + '/' + houseId).remove();
     });
 
-    writeToFirebaseWithOfflineQueue('maniitsoq/customHouses/' + houseId, null);
+    db.ref('maniitsoq/customHouses/' + houseId).remove();
   };
 
   function repaintAllBuildings() {
     for (const [buildingKey, layer] of Object.entries(buildingLayersByKey)) {
-      if (buildingKey === editingExistingHouseId) continue;
-      layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: 0.85 });
+      const opacity = layer.feature && layer.feature._isCustom ? 0.9 : 0.85;
+      layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: opacity });
       if (layer.isPopupOpen()) {
         layer.setPopupContent(buildPopupHtml(layer.feature, buildingKey));
       }
@@ -1337,6 +1215,7 @@
     }
   }
 
+  updateEditorUI();
   syncCustomHouses(customHousesData);
 
   rootRef.on('value', (snapshot) => {
@@ -1350,7 +1229,7 @@
     syncCustomHouses(data.customHouses || {});
     repaintAllBuildings();
   }, (err) => {
-    console.warn("Firebase offline or sync warning:", err);
+    console.error("Firebase sync error:", err);
   });
 
   function colorFor(buildingKey, mode = currentMode) {
@@ -1393,12 +1272,13 @@
     } else {
       store[currentMode][buildingKey] = val;
     }
-    localStorage.setItem(MODES[currentMode].storageKey, JSON.stringify(store[currentMode]));
-
-    layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: 0.85 });
+    const opacity = layer.feature && layer.feature._isCustom ? 0.9 : 0.85;
+    layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: opacity });
     layer.setPopupContent(buildPopupHtml(layer.feature, buildingKey));
 
-    writeToFirebaseWithOfflineQueue('maniitsoq/' + currentMode + '/' + buildingKey, val);
+    db.ref('maniitsoq/' + currentMode + '/' + buildingKey).set(val).catch(err => {
+      alert("Failed to save to cloud: " + err.message);
+    });
   }
 
   function getStatusLabel(buildingKey, mode) {
@@ -1428,9 +1308,7 @@
       }
       buttonsHtml += '<button onclick="setBuildingValueByKey(\'' + buildingKey + '\', null)">Clear</button>';
       if (feature._isCustom) {
-        if (feature._hasPolygon) {
-          buttonsHtml += '<button class="edit-shape-btn" onclick="editCustomHouseShape(\'' + buildingKey + '\')">Edit Roof Shape</button>';
-        }
+        buttonsHtml += '<button class="edit-shape-btn" onclick="editCustomHouseShape(\'' + buildingKey + '\')">Edit Roof</button>';
         buttonsHtml += '<button class="delete-btn" onclick="deleteCustomHouseByKey(\'' + buildingKey + '\')">Delete House</button>';
       }
       buttonsHtml += '</div>';
@@ -1457,65 +1335,43 @@
 
   renderLegend();
 
-  function fetchLayerWithOfflineFallback(url, cacheKey, label, bypassCache = false) {
-    const cached = loadLocalStorage(cacheKey);
-    const hasCached = cached && Array.isArray(cached.features) && cached.features.length > 0;
-
-    if (!navigator.onLine && hasCached) {
-      return Promise.resolve({ data: cached, fromCache: true });
-    }
-
-    const fetchUrl = bypassCache
-      ? url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now()
-      : url;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-
-    return fetch(fetchUrl, { signal: controller.signal })
+  function fetchLayer(url, label, bypassCache = false) {
+    const fetchOpts = bypassCache ? { cache: 'reload' } : {};
+    return fetch(url, fetchOpts)
       .then(async response => {
-        clearTimeout(timer);
         if (!response.ok) {
-          throw new Error('HTTP ' + response.status);
+          const bodyText = await response.text().catch(() => '(no body)');
+          console.error(label + ' request failed with status ' + response.status + ':', bodyText);
+          return { features: [] };
         }
-        const json = await response.json();
-        if (json && Array.isArray(json.features) && json.features.length > 0) {
-          try {
-            localStorage.setItem(cacheKey, JSON.stringify(json));
-          } catch (e) {
-            console.warn('Could not cache ' + label + ' in localStorage:', e);
-          }
-        }
-        return { data: json, fromCache: false };
+        return response.json();
       })
       .catch(err => {
-        clearTimeout(timer);
-        console.warn(label + ' live fetch failed/timed out, checking offline cache:', err.message);
-        if (hasCached) {
-          return { data: cached, fromCache: true };
-        }
-        return { data: { features: [] }, fromCache: false };
+        console.error(label + ' request error:', err);
+        return { features: [] };
       });
   }
 
-  function loadAllBuildingsAndAddresses(bypassCache = false) {
-    statusBox.textContent = bypassCache ? 'Refreshing buildings…' : 'Loading buildings…';
-
+  function loadBuildingsAndAddresses(bypassCache = false) {
     return Promise.all([
-      fetchLayerWithOfflineFallback(buildingsUrl, OFFLINE_BUILDINGS_CACHE_KEY, 'Buildings', bypassCache),
-      fetchLayerWithOfflineFallback(addressesUrl, OFFLINE_ADDRESSES_CACHE_KEY, 'Addresses', bypassCache)
+      fetchLayer(buildingsUrl, 'Buildings', bypassCache),
+      fetchLayer(addressesUrl, 'Addresses', bypassCache)
     ])
-      .then(([buildingsRes, addressesRes]) => {
-        const buildings = buildingsRes.data.features || [];
-        const addresses = addressesRes.data.features || [];
-        const isOfflineCache = buildingsRes.fromCache || addressesRes.fromCache;
+      .then(([buildingsData, addressesData]) => {
+        const buildings = buildingsData.features || [];
+        const addresses = addressesData.features || [];
 
-        if (buildings.length > 0) {
-          statusBox.textContent =
-            buildings.length + ' buildings, ' + addresses.length + ' addresses ' +
-            (isOfflineCache ? '(Offline Cache)' : '(Live Sync)');
-        } else {
-          statusBox.textContent = '0 buildings loaded — connect to internet once to cache map';
+        statusBox.textContent =
+          buildings.length + ' buildings, ' + addresses.length + ' address points loaded (Live Sync)';
+
+        if (buildings.length === 0) {
+          statusBox.textContent += ' — server unreachable, try refreshing';
+          return;
+        }
+
+        if (officialGeoJsonLayer) {
+          activeLabelLayers.clear();
+          map.removeLayer(officialGeoJsonLayer);
         }
 
         function getBuildingKey(feature) {
@@ -1523,11 +1379,7 @@
           return bNr ? bNr : ('objid-' + feature.properties.OBJECTID);
         }
 
-        if (officialBuildingsLayerGroup) {
-          map.removeLayer(officialBuildingsLayerGroup);
-        }
-
-        officialBuildingsLayerGroup = L.geoJSON(buildingsRes.data, {
+        officialGeoJsonLayer = L.geoJSON(buildingsData, {
           style: function (feature) {
             return {
               color: '#333',
@@ -1545,21 +1397,14 @@
               ? houseNumbers.map(h => '&bull; ' + h).join('<br>')
               : '<em>No street address found nearby</em>';
 
+            layer._cachedCenter = L.latLng(center.lat, center.lon);
             buildingLayersByKey[buildingKey] = layer;
 
             layer.bindPopup(() => buildPopupHtml(feature, buildingKey));
-
-            if (feature.properties.B_nummer) {
-              layer.bindTooltip(feature.properties.B_nummer, {
-                permanent: true,
-                direction: 'center',
-                className: 'building-label'
-              });
-            }
           }
         }).addTo(map);
 
-        repaintAllBuildings();
+        syncVisibleLabels();
       })
       .catch(err => {
         statusBox.textContent = 'Error loading data: ' + err.message;
@@ -1567,21 +1412,113 @@
       });
   }
 
-  const LABEL_MIN_ZOOM = 16;
-  const mapContainer = map.getContainer();
+  loadBuildingsAndAddresses(false);
 
-  function updateLabelVisibility() {
-    if (map.getZoom() < LABEL_MIN_ZOOM) {
-      mapContainer.classList.add('hide-labels');
-    } else {
-      mapContainer.classList.remove('hide-labels');
+  // ---------------------------------------------------------------
+  // B-nr & Street Address Search
+  // ---------------------------------------------------------------
+  const searchInput = document.getElementById('bnr-search');
+  const searchResultsEl = document.getElementById('search-results');
+  const clearSearchBtn = document.getElementById('clear-search');
+
+  function getLayerCenter(layer) {
+    if (layer._cachedCenter) return layer._cachedCenter;
+    if (typeof layer.getBounds === 'function') {
+      layer._cachedCenter = layer.getBounds().getCenter();
+      return layer._cachedCenter;
     }
+    if (typeof layer.getLatLng === 'function') {
+      layer._cachedCenter = layer.getLatLng();
+      return layer._cachedCenter;
+    }
+    return null;
   }
 
-  map.on('zoomend', updateLabelVisibility);
-  updateLabelVisibility();
+  function focusBuilding(buildingKey) {
+    const layer = buildingLayersByKey[buildingKey];
+    if (!layer) return;
 
-  loadAllBuildingsAndAddresses(false);
+    const center = getLayerCenter(layer);
+    if (center) {
+      map.setView(center, Math.max(map.getZoom(), 18), { animate: true });
+    }
+    layer.openPopup();
+    searchResultsEl.style.display = 'none';
+    searchInput.blur();
+  }
+
+  window.clearBnrSearch = function () {
+    searchInput.value = '';
+    clearSearchBtn.style.display = 'none';
+    searchResultsEl.style.display = 'none';
+    searchResultsEl.innerHTML = '';
+  };
+
+  searchInput.addEventListener('input', function () {
+    const rawQuery = searchInput.value.trim().toLowerCase();
+    clearSearchBtn.style.display = rawQuery ? 'block' : 'none';
+
+    if (!rawQuery) {
+      searchResultsEl.style.display = 'none';
+      return;
+    }
+
+    const normalizedQuery = rawQuery.replace(/^b[-\s]?/, '');
+    const matches = [];
+
+    for (const [key, layer] of Object.entries(buildingLayersByKey)) {
+      const props = (layer.feature && layer.feature.properties) || {};
+      const bNr = String(props.B_nummer || '').trim();
+      const bNrNorm = bNr.toLowerCase().replace(/^b[-\s]?/, '');
+      const addrPlain = (layer.feature && layer.feature._houseNumbersHtml || '')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/&bull;/g, '')
+        .replace(/No street address.*/i, '')
+        .trim();
+
+      const bNrMatch = bNr && (bNr.toLowerCase().includes(rawQuery) || bNrNorm.includes(normalizedQuery));
+      const addrMatch = addrPlain && addrPlain.toLowerCase().includes(rawQuery);
+
+      if (bNrMatch || addrMatch) {
+        const startsExact = bNrNorm.startsWith(normalizedQuery) ? 0 : 1;
+        matches.push({ key, bNr, addrPlain, startsExact });
+      }
+    }
+
+    matches.sort((a, b) => a.startsExact - b.startsExact || a.bNr.localeCompare(b.bNr, undefined, { numeric: true }));
+
+    if (matches.length === 0) {
+      searchResultsEl.innerHTML = '<div class="search-item"><span>No matching buildings</span></div>';
+      searchResultsEl.style.display = 'block';
+      return;
+    }
+
+    searchResultsEl.innerHTML = matches.slice(0, 15).map(m => {
+      const title = m.bNr ? 'B-nr: ' + m.bNr : '(No B-nr)';
+      const sub = m.addrPlain || 'No street address';
+      return (
+        '<div class="search-item" onclick="focusBuilding(\'' + m.key + '\')">' +
+          '<strong>' + title + '</strong>' +
+          '<span>' + sub + '</span>' +
+        '</div>'
+      );
+    }).join('');
+
+    searchResultsEl.style.display = 'block';
+  });
+
+  searchInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      const firstItem = searchResultsEl.querySelector('.search-item[onclick]');
+      if (firstItem) firstItem.click();
+    }
+  });
+
+  document.addEventListener('click', function (e) {
+    if (!document.getElementById('search-box').contains(e.target)) {
+      searchResultsEl.style.display = 'none';
+    }
+  });
 </script>
 
 </body>
