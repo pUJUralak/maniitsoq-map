@@ -476,15 +476,16 @@
 <div id="status">Loading buildings…</div>
 <div id="legend"></div>
 
-<!-- Leaflet & Esri-Leaflet -->
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"></script>
+<!-- Leaflet & Esri-Leaflet (deferred: lets the topbar/map container paint
+     immediately instead of the browser blocking on these downloads first) -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
+<script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js" defer></script>
 
-<!-- Firebase Compat SDK for Realtime Database -->
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<!-- Firebase Compat SDK for Realtime Database (also deferred) -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js" defer></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js" defer></script>
 
-<script>
+<script defer>
   const MASTER_PIN = "9863";
   const EDITOR_UNLOCK_KEY = "maniitsoq-master-unlocked";
 
@@ -880,6 +881,9 @@
   const buildingLayersByKey = {};
   const customHouseLayers = {};
   let officialGeoJsonLayer = null;
+  // SPEED OPT 6 support: the most recently fetched address points, kept around
+  // so popups can look up nearby street addresses on demand (see buildPopupHtml).
+  let latestAddressFeatures = [];
 
   // ---------------------------------------------------------------
   // SPEED OPT 5: Viewport-culled B-nr labels (only render visible DOM labels
@@ -1314,7 +1318,24 @@
   function buildPopupHtml(feature, buildingKey) {
     const bNr = feature.properties.B_nummer || '(no B-nr)';
     const type = feature.properties.bygningstype || '';
-    const houseNumbersHtml = feature._houseNumbersHtml || '<em>No street address found nearby</em>';
+
+    // SPEED OPT 6: this used to run for every building eagerly when the
+    // GeoJSON layer was built (an O(buildings × addresses) pass blocking
+    // the main thread right as the data loaded). Now it's computed once,
+    // lazily, the first time this building's popup is actually opened, and
+    // the result is cached on the feature so later opens are free.
+    if (feature._houseNumbersHtml === undefined) {
+      if (feature._isCustom || !feature.geometry) {
+        feature._houseNumbersHtml = '<em>No street address found nearby</em>';
+      } else {
+        const center = approximateCenter(feature.geometry);
+        const houseNumbers = findHouseNumbersForBuilding(center, latestAddressFeatures);
+        feature._houseNumbersHtml = houseNumbers.length
+          ? houseNumbers.map(h => '&bull; ' + h).join('<br>')
+          : '<em>No street address found nearby</em>';
+      }
+    }
+    const houseNumbersHtml = feature._houseNumbersHtml;
 
     const modeConfig = MODES[currentMode];
     const otherModeKeys = Object.keys(MODES).filter(function (m) { return m !== currentMode; });
@@ -1384,6 +1405,8 @@
       .then(([buildingsData, addressesData]) => {
         const buildings = buildingsData.features || [];
         const addresses = addressesData.features || [];
+        // Keep these around for the lazy per-popup address lookup (SPEED OPT 6).
+        latestAddressFeatures = addresses;
 
         statusBox.textContent =
           buildings.length + ' buildings, ' + addresses.length + ' address points loaded (Live Sync)';
@@ -1415,12 +1438,11 @@
           onEachFeature: function (feature, layer) {
             const buildingKey = getBuildingKey(feature);
 
+            // SPEED OPT 6: only compute the cheap polygon centroid here (used for
+            // labels/search/focus). The address-matching lookup used to run right
+            // here for every building, every load — now it's deferred into
+            // buildPopupHtml and only runs for buildings someone actually taps.
             const center = approximateCenter(feature.geometry);
-            const houseNumbers = findHouseNumbersForBuilding(center, addresses);
-            feature._houseNumbersHtml = houseNumbers.length
-              ? houseNumbers.map(h => '&bull; ' + h).join('<br>')
-              : '<em>No street address found nearby</em>';
-
             layer._cachedCenter = L.latLng(center.lat, center.lon);
             buildingLayersByKey[buildingKey] = layer;
 
