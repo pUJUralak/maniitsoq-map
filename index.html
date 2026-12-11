@@ -680,38 +680,60 @@
   window.saveMapOffline = async function () {
     const btn = document.getElementById('save-offline-btn');
     btn.disabled = true;
-    btn.textContent = 'Saving…';
+
+    const origCenter = map.getCenter();
+    const origZoom = map.getZoom();
+    const origBasemap = currentBasemap;
 
     try {
-      const cache = await caches.open('maniitsoq-nunagis-v4');
+      const cache = await caches.open('maniitsoq-nunagis-v5');
 
+      // 1. Cache GeoJSON buildings & addresses
+      btn.textContent = 'Saving data…';
       await Promise.all([
         fetch(buildingsUrl).then(r => r.ok && cache.put(buildingsUrl, r.clone())),
         fetch(addressesUrl).then(r => r.ok && cache.put(addressesUrl, r.clone()))
       ]);
 
-      const townBoxes = [
-        '-52.935,65.398,-52.865,65.432',
-        '-52.920,65.405,-52.885,65.425',
-        '-52.905,65.410,-52.875,65.425',
-        '-52.925,65.400,-52.895,65.415'
+      // 2. Sweep across Maniitsoq town at zoom 15 & 16 using your exact screen size
+      const waypoints = [
+        [65.4167, -52.9000, 15],
+        [65.4120, -52.9050, 16],
+        [65.4180, -52.8980, 16],
+        [65.4210, -52.8880, 16],
+        [65.4080, -52.9120, 16]
       ];
 
-      const tileRequests = [];
-      townBoxes.forEach(box => {
-        const aerialExport = `https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/exportImage?bbox=${box}&bboxSR=4326&size=1024,1024&imageSR=3857&format=jpgpng&f=image`;
-        const mapExport = `https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/export?bbox=${box}&bboxSR=4326&size=1024,1024&imageSR=3857&format=png32&transparent=true&f=image`;
-        tileRequests.push(
-          fetch(aerialExport).then(r => r.ok && cache.put(aerialExport, r.clone())).catch(() => {}),
-          fetch(mapExport).then(r => r.ok && cache.put(mapExport, r.clone())).catch(() => {})
-        );
+      const waitLayerLoad = (layer) => new Promise((resolve) => {
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(); } };
+        layer.once('load', finish);
+        setTimeout(finish, 1800);
       });
 
-      await Promise.all(tileRequests);
+      const modesToCache = ['aerial', 'map'];
+      let step = 0;
+      const totalSteps = waypoints.length * modesToCache.length;
+
+      for (const mode of modesToCache) {
+        setBasemap(mode);
+        const activeLayer = mode === 'aerial' ? nunagisAerialLayer : nunagisTechnicalLayer;
+
+        for (const [lat, lng, z] of waypoints) {
+          step++;
+          btn.textContent = `Saving ${step}/${totalSteps}…`;
+          map.setView([lat, lng], z, { animate: false });
+          await waitLayerLoad(activeLayer);
+        }
+      }
+
+      // Restore original view & basemap
+      setBasemap(origBasemap);
+      map.setView(origCenter, origZoom, { animate: false });
 
       btn.classList.add('ready');
       btn.textContent = '✓ Saved Offline';
-      statusBox.textContent = 'Map data & town tiles saved for offline use.';
+      statusBox.textContent = 'Buildings, addresses & town maps saved offline!';
     } catch (err) {
       alert('Could not complete offline save: ' + err.message);
       btn.textContent = 'Save Offline';
