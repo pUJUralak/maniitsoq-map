@@ -581,22 +581,33 @@
   // SPEED OPT 2: updateWhenIdle + updateInterval prevents spamming NunaGIS
   // with export requests while your finger is still panning/pinching.
   // ---------------------------------------------------------------
-  const nunagisTechnicalLayer = L.esri.dynamicMapLayer({
-    url: 'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer',
-    attribution: '&copy; Asiaq, Greenland Survey (Teknisk Grundkort, 2026)',
-    updateWhenIdle: true,
-    updateInterval: 400
-  });
+   const nunagisTechnicalLayer = L.tileLayer.wms(
+    'https://nunagis.gl',
+    {
+      layers: '0,1,2,3,4,5,6,7,8,9,10,11,12',
+      format: 'image/png',
+      transparent: false,
+      version: '1.3.0',
+      maxZoom: 19,
+      attribution: '&copy; Asiaq, Greenland Survey (Teknisk Grundkort, 2026)'
+    }
+  );
 
-  const nunagisAerialLayer = L.esri.imageMapLayer({
-    url: 'https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer',
-    attribution: '&copy; Asiaq, Greenland Survey (Ortofoto &amp; Teknisk Grundkort, 2026)',
-    updateWhenIdle: true,
-    updateInterval: 400
-  });
+  const nunagisAerialLayer = L.tileLayer.wms(
+    'https://nunagis.gl',
+    {
+      layers: '0',
+      format: 'image/jpeg',
+      transparent: false,
+      version: '1.3.0',
+      maxZoom: 19,
+      attribution: '&copy; Asiaq, Greenland Survey (Ortofoto &amp; Teknisk Grundkort, 2026)'
+    }
+  );
 
   let currentBasemap = 'aerial';
   nunagisAerialLayer.addTo(map);
+
 
   window.setBasemap = function (type) {
     if (type === currentBasemap) return;
