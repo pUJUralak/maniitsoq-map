@@ -70,6 +70,19 @@
     display: inline-block;
   }
 
+  #offline-pill {
+    font-size: 10px;
+    background: #ef6c00;
+    color: white;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-weight: 700;
+    display: none;
+  }
+  #offline-pill.visible {
+    display: inline-block;
+  }
+
   #mode-switch {
     display: inline-flex;
     background: rgba(255, 255, 255, 0.15);
@@ -414,6 +427,7 @@
   <div id="title-area" onclick="handleTitleTap()" title="Tap 5 times to unlock Master Editor">
     <span>Maniitsoq</span>
     <span id="editor-badge">MASTER</span>
+    <span id="offline-pill">OFFLINE</span>
   </div>
   <div id="mode-switch">
     <button class="mode-btn active" data-mode="frequency" onclick="setMapMode('frequency')">Trash</button>
@@ -463,6 +477,7 @@
 <!-- Firebase Compat SDK for Realtime Database -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 
 <script>
   const MASTER_PIN = "9863";
@@ -471,6 +486,14 @@
   let isMasterEditor = localStorage.getItem(EDITOR_UNLOCK_KEY) === "true";
   let titleTapCount = 0;
   let titleTapTimer = null;
+
+  // Offline status indicator
+  function updateOfflineBadge() {
+    document.getElementById("offline-pill").classList.toggle("visible", !navigator.onLine);
+  }
+  window.addEventListener("online", updateOfflineBadge);
+  window.addEventListener("offline", updateOfflineBadge);
+  updateOfflineBadge();
 
   function updateEditorUI() {
     document.getElementById("editor-badge").classList.toggle("visible", isMasterEditor);
@@ -524,17 +547,13 @@
   const db = firebase.database();
   const rootRef = db.ref("maniitsoq");
 
-  // Unregister any old service workers and clear old offline caches
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.getRegistrations().then((registrations) => {
-      registrations.forEach((reg) => reg.unregister());
-    });
-    if ('caches' in window) {
-      caches.keys().then((keys) => {
-        keys.forEach((key) => caches.delete(key));
-      });
-    }
-  }
+  // Required now that the database rules are ".write": "auth != null" —
+  // without this, every write (status changes, custom houses) would be
+  // rejected with a permission-denied error. Read access stays public,
+  // so the live map still loads for everyone without signing in.
+  firebase.auth().signInAnonymously().catch((err) => {
+    console.error('Anonymous auth failed:', err);
+  });
 
   const maniitsoqBounds = L.latLngBounds(
     [65.35, -53.10],
@@ -791,6 +810,8 @@
   const buildingLayersByKey = {};
   const customHouseLayers = {};
   let officialGeoJsonLayer = null;
+  // SPEED OPT 6 support: the most recently fetched address points, kept around
+  // so popups can look up nearby street addresses on demand (see buildPopupHtml).
   let latestAddressFeatures = [];
 
   // ---------------------------------------------------------------
@@ -812,7 +833,7 @@
 
     const viewBounds = map.getBounds().pad(0.15);
 
-    // Unbind labels that scrolled out of view
+     // Unbind labels that scrolled out of view
     activeLabelLayers.forEach(layer => {
       const center = getLayerCenter(layer);
       if (!center || !viewBounds.contains(center)) {
@@ -821,6 +842,7 @@
         activeLabelLayers.delete(layer);
       }
     });
+
 
     // Bind labels only for buildings currently inside the screen bounds
     for (const layer of Object.values(buildingLayersByKey)) {
@@ -1226,6 +1248,11 @@
     const bNr = feature.properties.B_nummer || '(no B-nr)';
     const type = feature.properties.bygningstype || '';
 
+    // SPEED OPT 6: this used to run for every building eagerly when the
+    // GeoJSON layer was built (an O(buildings × addresses) pass blocking
+    // the main thread right as the data loaded). Now it's computed once,
+    // lazily, the first time this building's popup is actually opened, and
+    // the result is cached on the feature so later opens are free.
     if (feature._houseNumbersHtml === undefined) {
       if (feature._isCustom || !feature.geometry) {
         feature._houseNumbersHtml = '<em>No street address found nearby</em>';
@@ -1307,6 +1334,7 @@
       .then(([buildingsData, addressesData]) => {
         const buildings = buildingsData.features || [];
         const addresses = addressesData.features || [];
+        // Keep these around for the lazy per-popup address lookup (SPEED OPT 6).
         latestAddressFeatures = addresses;
 
         statusBox.textContent =
@@ -1338,6 +1366,11 @@
           },
           onEachFeature: function (feature, layer) {
             const buildingKey = getBuildingKey(feature);
+
+            // SPEED OPT 6: only compute the cheap polygon centroid here (used for
+            // labels/search/focus). The address-matching lookup used to run right
+            // here for every building, every load — now it's deferred into
+            // buildPopupHtml and only runs for buildings someone actually taps.
             const center = approximateCenter(feature.geometry);
             layer._cachedCenter = L.latLng(center.lat, center.lon);
             buildingLayersByKey[buildingKey] = layer;
