@@ -419,6 +419,90 @@
     color: #1565c0;
     border-color: #90caf9;
   }
+
+  /* Master Editor Login Modal */
+  #master-login-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    background: rgba(0, 0, 0, 0.55);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    box-sizing: border-box;
+  }
+  #master-login-modal.visible {
+    display: flex;
+  }
+  .login-card {
+    background: white;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+    padding: 20px;
+    width: 100%;
+    max-width: 340px;
+    box-sizing: border-box;
+    color: #1d3557;
+  }
+  .login-title {
+    font-size: 18px;
+    font-weight: 700;
+    margin-bottom: 6px;
+  }
+  .login-sub {
+    font-size: 13px;
+    color: #555;
+    margin-bottom: 14px;
+  }
+  .login-card label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 10px;
+  }
+  .login-card input {
+    display: block;
+    width: 100%;
+    margin-top: 4px;
+    padding: 9px 10px;
+    border: 1px solid #bbb;
+    border-radius: 6px;
+    font-size: 16px;
+    box-sizing: border-box;
+  }
+  #master-login-error {
+    color: #c62828;
+    font-size: 13px;
+    min-height: 18px;
+    margin-bottom: 8px;
+  }
+  .login-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .login-actions button {
+    padding: 9px 14px;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  #master-login-cancel {
+    background: white;
+    color: #1d3557;
+    border: 1px solid #999;
+  }
+  #master-login-submit {
+    background: #1d3557;
+    color: white;
+    border: 1px solid #1d3557;
+  }
+  .login-actions button:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
 </style>
 </head>
 <body>
@@ -470,6 +554,27 @@
 <div id="status">Loading buildings…</div>
 <div id="legend"></div>
 
+<!-- Master Editor Login -->
+<div id="master-login-modal">
+  <form id="master-login-form" class="login-card">
+    <div class="login-title">Master Editor Login</div>
+    <div class="login-sub">Sign in with the master email account. Only that account can save changes.</div>
+    <label>
+      Email
+      <input type="email" id="master-email" autocomplete="username" required />
+    </label>
+    <label>
+      Password
+      <input type="password" id="master-password" autocomplete="current-password" required />
+    </label>
+    <div id="master-login-error"></div>
+    <div class="login-actions">
+      <button type="button" id="master-login-cancel" onclick="closeMasterLogin()">Cancel</button>
+      <button type="submit" id="master-login-submit">Log In</button>
+    </div>
+  </form>
+</div>
+
 <!-- Leaflet & Esri-Leaflet -->
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"></script>
@@ -480,10 +585,11 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 
 <script>
-  const MASTER_PIN = "9863";
-  const EDITOR_UNLOCK_KEY = "maniitsoq-master-unlocked";
-
-  let isMasterEditor = localStorage.getItem(EDITOR_UNLOCK_KEY) === "true";
+  // Master Editor access is granted by Firebase Email/Password auth state
+  // (see onAuthStateChanged below), NOT by a PIN stored in this file.
+  // The database rules are the real protection: they only allow writes
+  // from the master account's UID.
+  let isMasterEditor = false;
   let titleTapCount = 0;
   let titleTapTimer = null;
 
@@ -512,22 +618,14 @@
       titleTapCount = 0;
       if (isMasterEditor) {
         if (confirm("Lock Master Editor mode on this device?")) {
-          isMasterEditor = false;
-          localStorage.removeItem(EDITOR_UNLOCK_KEY);
-          updateEditorUI();
-          refreshOpenPopup();
+          firebase.auth().signOut().catch((err) => {
+            console.error('Master sign-out failed:', err);
+          });
+          // onAuthStateChanged (below) flips isMasterEditor off and
+          // refreshes the UI / any open popup.
         }
       } else {
-        const entered = prompt("Enter Master Editor PIN:");
-        if (entered === MASTER_PIN) {
-          isMasterEditor = true;
-          localStorage.setItem(EDITOR_UNLOCK_KEY, "true");
-          updateEditorUI();
-          refreshOpenPopup();
-          alert("Master Editor unlocked! Your changes now sync live to everyone.");
-        } else if (entered !== null) {
-          alert("Incorrect PIN.");
-        }
+        openMasterLogin();
       }
     }
   };
@@ -547,12 +645,56 @@
   const db = firebase.database();
   const rootRef = db.ref("maniitsoq");
 
-  // Required now that the database rules are ".write": "auth != null" —
-  // without this, every write (status changes, custom houses) would be
-  // rejected with a permission-denied error. Read access stays public,
-  // so the live map still loads for everyone without signing in.
-  firebase.auth().signInAnonymously().catch((err) => {
-    console.error('Anonymous auth failed:', err);
+  // Public reads need no sign-in (rules: ".read": true). Only the master
+  // email account signs in, and the database rules check that account's
+  // UID for writes — so an anonymous session must NOT be treated as
+  // master, and we no longer sign every visitor in anonymously.
+  firebase.auth().onAuthStateChanged(function (user) {
+    const wasMasterEditor = isMasterEditor;
+    isMasterEditor = !!(user && !user.isAnonymous);
+    updateEditorUI();
+    if (wasMasterEditor !== isMasterEditor) {
+      refreshOpenPopup();
+    }
+  });
+
+  window.openMasterLogin = function () {
+    document.getElementById('master-login-error').textContent = '';
+    document.getElementById('master-login-modal').classList.add('visible');
+    document.getElementById('master-email').focus();
+  };
+
+  window.closeMasterLogin = function () {
+    document.getElementById('master-password').value = '';
+    document.getElementById('master-login-modal').classList.remove('visible');
+  };
+
+  document.getElementById('master-login-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    const email = document.getElementById('master-email').value.trim();
+    const password = document.getElementById('master-password').value;
+    const errorEl = document.getElementById('master-login-error');
+    const submitBtn = document.getElementById('master-login-submit');
+
+    errorEl.textContent = '';
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Signing in…';
+
+    firebase.auth().signInWithEmailAndPassword(email, password)
+      .then(function () {
+        closeMasterLogin();
+        alert("Master Editor unlocked! Your changes now sync live to everyone.");
+      })
+      .catch(function (err) {
+        console.error('Master login failed:', err);
+        errorEl.textContent = (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found')
+          ? 'Incorrect email or password.'
+          : (err.message || 'Login failed.');
+      })
+      .finally(function () {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Log In';
+      });
   });
 
   const maniitsoqBounds = L.latLngBounds(
