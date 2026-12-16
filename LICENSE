@@ -1,0 +1,21 @@
+Maniitsoq Map
+
+Copyright (c) 2026 Ujuunnguaq Esrasen. All rights reserved.
+
+This software, including its source code, text, and design, is the
+copyrighted work of Ujuunnguaq Esrasen.
+
+No part of this software may be reproduced, distributed, modified,
+published, sublicensed, or used for any purpose without the prior
+written permission of the copyright holder. Viewing the source code
+on GitHub does not grant any reuse rights beyond GitHub's standard
+viewing and forking features.
+
+Third-party components are excluded from this license and remain
+subject to their own licenses and terms, including open-source
+libraries (such as Leaflet, Esri-Leaflet, and the Firebase SDKs) and
+map data and imagery from Asiaq / NunaGIS (Teknisk Grundkort and
+Ortofoto). Nothing in this license transfers any rights in those
+third-party components.
+
+This software is provided "as is", without warranty of any kind.
