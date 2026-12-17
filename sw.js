@@ -13,7 +13,7 @@
 // so phones pick up the new shell. Tile caches intentionally keep their
 // own names so a shell update never deletes a downloaded offline map.
 
-const SHELL_CACHE = 'maniitsoq-shell-v2';
+const SHELL_CACHE = 'maniitsoq-shell-v3';
 const DATA_CACHE = 'maniitsoq-data-v1';
 const TILE_AERIAL_CACHE = 'maniitsoq-tiles-aerial-v1';
 const TILE_TECH_CACHE = 'maniitsoq-tiles-tech-v1';
@@ -56,12 +56,26 @@ async function handleTile(request, mode, z, x, y) {
   const hit = await cache.match(request, { ignoreSearch: true });
   if (hit) return hit;
   try {
-    const response = await fetch(tileUpstreamUrl(mode, z, x, y));
-    if (!response.ok) throw new Error('Upstream tile HTTP ' + response.status);
-    const clone = response.clone();
+    // One retry: a single rate-limit/timeout from NunaGIS must not turn
+    // into a permanently blank tile at this zoom level.
+    let response = null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2 && !response; attempt++) {
+      try {
+        const r = await fetch(tileUpstreamUrl(mode, z, x, y));
+        if (!r.ok) throw new Error('Upstream tile HTTP ' + r.status);
+        response = r;
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 0) await new Promise((res) => setTimeout(res, 700));
+      }
+    }
+    if (!response) throw lastErr;
     // Store before responding so a downloaded tile is saved even if the
-    // page stops the download halfway through.
-    await cache.put(request, clone).catch(() => {});
+    // page stops the download halfway through. (If this write fails, e.g.
+    // storage quota, the in-app downloader notices because the tile still
+    // will not be in the cache after the fetch, and counts it as failed.)
+    await cache.put(request, response.clone()).catch(() => {});
     return response;
   } catch (err) {
     // 404 (not a blank image) so Leaflet falls back to its errorTileUrl and

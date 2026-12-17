@@ -553,6 +553,87 @@
     opacity: 0.6;
     cursor: wait;
   }
+
+  /* Controls column: basemap switch, action buttons and search stacked in
+     flow inside #map-controls, so they wrap instead of overlapping each
+     other on narrow phone screens (they used to be absolutely positioned
+     at fixed offsets that collided below ~480px wide). */
+  #map-controls {
+    position: absolute;
+    top: calc(56px + env(safe-area-inset-top));
+    left: 50px;
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: flex-start;
+    width: min(340px, calc(100% - 60px));
+  }
+  #map-controls > * {
+    position: static;
+    flex: 0 0 auto;
+  }
+  #map-actions-row {
+    width: 100%;
+  }
+  #search-box {
+    width: 230px;
+    max-width: 100%;
+    right: auto;
+  }
+
+  @media (max-width: 600px) {
+    #topbar {
+      padding: 0 8px;
+    }
+    #title-area {
+      font-size: 14px;
+      gap: 4px;
+    }
+    #mode-switch button {
+      padding: 4px 6px;
+      font-size: 11px;
+    }
+    #editor-badge, #offline-pill {
+      font-size: 9px;
+      padding: 1px 4px;
+    }
+    #map-controls {
+      width: calc(100% - 60px);
+    }
+    #search-box {
+      width: 100%;
+    }
+    .action-pill-btn {
+      padding: 5px 7px;
+      font-size: 11px;
+    }
+    /* Legend moves to bottom-right on phones so it cannot collide with the
+       search box / buttons column; status stays bottom-left, width-capped. */
+    #legend {
+      top: auto;
+      bottom: calc(34px + env(safe-area-inset-bottom));
+      right: 10px;
+      font-size: 11px;
+      padding: 6px 8px;
+      max-width: 134px;
+    }
+    #legend-title {
+      margin-bottom: 2px;
+    }
+    .legend-row {
+      gap: 5px;
+      margin: 2px 0;
+    }
+    .swatch {
+      width: 10px;
+      height: 10px;
+    }
+    #status {
+      max-width: 54vw;
+      font-size: 11px;
+    }
+  }
 </style>
 </head>
 <body>
@@ -571,6 +652,9 @@
 </div>
 
 <div id="map"></div>
+
+<!-- Map controls column: basemap switch + actions + search stacked in flow -->
+<div id="map-controls">
 
 <!-- Map / Aerial Switcher -->
 <div id="basemap-switch">
@@ -594,6 +678,8 @@
   </div>
   <div id="search-results"></div>
 </div>
+
+</div><!-- /#map-controls -->
 
 <!-- Polygon Roof Drawing Controls -->
 <div id="add-house-controls">
@@ -1947,8 +2033,10 @@
   function offlineTileUrls() {
     const urls = [];
     const modes = [{ name: 'aerial', ext: 'jpg' }, { name: 'tech', ext: 'png' }];
+    // Deepest zoom first: if the download is interrupted, the tiles people
+    // zoom to (z17/z16) are already saved instead of only distant zooms.
     for (const mode of modes) {
-      for (let z = 12; z <= 17; z++) {
+      for (let z = 17; z >= 12; z--) {
         const r = tileRangeForZoom(z);
         for (let y = r.y0; y <= r.y1; y++) {
           for (let x = r.x0; x <= r.x1; x++) {
@@ -2014,8 +2102,12 @@
           for (let attempt = 0; attempt < 2 && !ok; attempt++) {
             try {
               const resp = await fetch(url);
-              ok = resp.ok;
               if (resp.body) resp.body.cancel().catch(() => {});
+              // The service worker stores the tile before responding, so it
+              // must be in the cache now. If it is not (cache write failed,
+              // e.g. quota), count the tile as failed — do not trust a
+              // download that only looked successful.
+              ok = resp.ok && !!(await cache.match(url).catch(() => null));
             } catch (e) {
               ok = false;
             }
@@ -2028,19 +2120,24 @@
       }
     }
 
+    let downloadComplete = false;
     try {
       await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
-      if (failed === 0) {
+      // Verify against what is actually in the tile caches before claiming
+      // success (guards against tiles whose cache write silently failed).
+      const savedCount = (await aerialCache.keys()).length + (await techCache.keys()).length;
+      if (failed === 0 && savedCount >= total) {
+        downloadComplete = true;
         try { localStorage.setItem('maniitsoq-offline-tiles-complete', JSON.stringify({ at: Date.now(), total: total })); } catch (e) { /* ignore */ }
-        statusBox.textContent = 'Offline map saved (' + total + ' tiles). Test it with airplane mode or the "Use saved map" button.';
+        statusBox.textContent = 'Offline map saved (' + savedCount + ' tiles on device). Test it with airplane mode or the "Use saved map" button.';
       } else {
-        statusBox.textContent = 'Offline map incomplete: ' + done + ' saved, ' + failed + ' failed. Tap "Save offline map" again to resume.';
+        statusBox.textContent = 'Offline map incomplete: ' + done + ' fetched, ' + failed + ' failed, ' + savedCount + ' tiles stored on device. Tap the button again to resume — missing zooms will be fetched.';
       }
     } finally {
       isDownloadingTiles = false;
       btn.disabled = false;
       updateOfflineDownloadButton();
-      if (failed > 0) btn.textContent = '&#11015; Resume offline download';
+      if (!downloadComplete) btn.textContent = '&#11015; Resume offline download';
     }
   };
 
