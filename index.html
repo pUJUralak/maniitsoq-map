@@ -21,6 +21,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="apple-mobile-web-app-title" content="Maniitsoq Map" />
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
 <link rel="icon" type="image/svg+xml" href="icon.svg" />
 
 <!-- Preconnect to external CDNs & NunaGIS for faster initial handshake -->
@@ -163,8 +164,51 @@
     left: 50px;
     z-index: 1000;
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     align-items: center;
+    max-width: calc(100% - 60px);
+  }
+
+  /* Owner killswitch lock screen (license disabled) */
+  #license-locked-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 3000;
+    background: rgba(13, 27, 48, 0.97);
+    color: white;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    box-sizing: border-box;
+  }
+  #license-locked-overlay.visible {
+    display: flex;
+  }
+  .license-locked-card {
+    max-width: 420px;
+    text-align: center;
+  }
+  .license-locked-card h2 {
+    margin: 0 0 10px;
+    font-size: 22px;
+  }
+  .license-locked-card p {
+    margin: 0 0 18px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: rgba(255, 255, 255, 0.85);
+  }
+  #license-retry-btn {
+    background: white;
+    color: #1d3557;
+    border: none;
+    padding: 10px 18px;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
   }
 
   .action-pill-btn {
@@ -537,6 +581,9 @@
 <!-- Refresh Button -->
 <div id="map-actions-row">
   <button id="refresh-btn" class="action-pill-btn" onclick="refreshMapData()">&#8635; Refresh</button>
+  <button id="offline-mode-btn" class="action-pill-btn" onclick="toggleForcedOffline()">Use saved map</button>
+  <button id="offline-download-btn" class="action-pill-btn" onclick="downloadOfflineTiles()">&#11015; Save offline map</button>
+  <button id="killswitch-btn" class="action-pill-btn" style="display:none;background:#ffebee;color:#b71c1c;border-color:#e57373;" onclick="toggleKillswitch()">&#9940; Disable app</button>
 </div>
 
 <!-- B-nr & Street Address Search Bar -->
@@ -581,6 +628,15 @@
   </form>
 </div>
 
+<!-- Owner killswitch lock screen (shown when the owner disables the app) -->
+<div id="license-locked-overlay">
+  <div class="license-locked-card">
+    <h2>Maniitsoq Map is disabled</h2>
+    <p id="license-locked-msg">The owner has disabled this app. Please contact the owner to reactivate it.</p>
+    <button id="license-retry-btn" onclick="retryLicenseConnection()">Retry connection</button>
+  </div>
+</div>
+
 <!-- Leaflet & Esri-Leaflet -->
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"></script>
@@ -607,11 +663,118 @@
   window.addEventListener("offline", updateOfflineBadge);
   updateOfflineBadge();
 
+  // ---------------------------------------------------------------
+  // Owner killswitch (license) + forced-offline state.
+  //
+  // The owner disables the app by setting maniitsoq/appControl.active to
+  // false in Firebase (the "Disable app" button below, visible only to the
+  // signed-in master account). Every other device locks immediately: live
+  // sync is cut (db.goOffline) and the lock screen covers the map. No code
+  // or saved data is deleted, so flipping the flag back to true restores
+  // the app as-is. The signed-in master device is never locked, so the
+  // owner can always re-enable it.
+  //
+  // Fail-closed grace: if a device stays offline/unverified longer than
+  // LICENSE_GRACE_MS it locks too, so simply staying offline cannot bypass
+  // the killswitch forever. (This is client-side enforcement only — anyone
+  // who edits the code can remove it. The real backing protection is the
+  // Firebase rules / keeping the master account private.)
+  // ---------------------------------------------------------------
+  const LICENSE_GRACE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days — change if needed
+  let licenseState = 'unknown'; // 'active' | 'disabled'
+  let licenseLocked = false;
+  let fbConnected = false;
+  let forcedOffline = false;
+  let isDownloadingTiles = false;
+
+  function stampLicenseVerified() {
+    try { localStorage.setItem('maniitsoq-license-verified-at', String(Date.now())); } catch (e) { /* private mode */ }
+  }
+
+  function setLicenseLocked(locked, msg) {
+    licenseLocked = locked;
+    const overlay = document.getElementById('license-locked-overlay');
+    if (overlay) {
+      overlay.classList.toggle('visible', locked);
+      if (msg) document.getElementById('license-locked-msg').textContent = msg;
+    }
+    if (locked && !isMasterEditor) {
+      try { db.goOffline(); } catch (e) { /* db not ready yet */ }
+    }
+    updateKillswitchButton();
+  }
+
+  function handleLicenseValue(val) {
+    const disabled = val === false || (val && val.active === false);
+    if (disabled) {
+      licenseState = 'disabled';
+      if (isMasterEditor) {
+        setLicenseLocked(false);
+      } else {
+        setLicenseLocked(true, (val && val.message) ||
+          'The owner has disabled this app. Please contact the owner to reactivate it.');
+      }
+    } else {
+      // Includes "no appControl node yet" (pre-killswitch data): app is active.
+      licenseState = 'active';
+      stampLicenseVerified();
+      setLicenseLocked(false);
+    }
+    updateKillswitchButton();
+  }
+
+  function checkLicenseGrace() {
+    if (isMasterEditor || licenseLocked) return;
+    let last = 0;
+    try { last = parseInt(localStorage.getItem('maniitsoq-license-verified-at') || '0', 10) || 0; } catch (e) { /* ignore */ }
+    if (last && (Date.now() - last > LICENSE_GRACE_MS)) {
+      setLicenseLocked(true,
+        'This app could not verify its license for over 7 days. Please connect to the internet once to continue using it.');
+    }
+  }
+
+  window.retryLicenseConnection = function () {
+    try { db.goOnline(); } catch (e) { /* db not ready yet */ }
+    // If the app is (still) disabled, the appControl listener above will
+    // re-lock right after reconnecting; goOffline is called by setLicenseLocked.
+  };
+
+  function updateKillswitchButton() {
+    const btn = document.getElementById('killswitch-btn');
+    if (!btn) return;
+    btn.style.display = isMasterEditor ? 'inline-block' : 'none';
+    const disabled = licenseState === 'disabled';
+    btn.innerHTML = disabled ? '&#9654; Re-enable app' : '&#9940; Disable app (killswitch)';
+    btn.title = disabled
+      ? 'App is currently DISABLED for all users. Tap to re-enable.'
+      : 'Disable Maniitsoq Map for all users (cuts live connection, keeps all code and saved data)';
+  }
+
+  window.toggleKillswitch = function () {
+    if (!isMasterEditor) return;
+    const disabling = licenseState !== 'disabled';
+    if (disabling) {
+      if (!confirm('KILLSWITCH: disable Maniitsoq Map for ALL users?\n\nEvery borrowed copy will lock and lose live sync. Code and saved data are kept, so re-enabling restores everything.')) return;
+      if (!confirm('Are you sure? Users will be cut off immediately.')) return;
+    } else {
+      if (!confirm('Re-enable Maniitsoq Map for all users?')) return;
+    }
+    db.ref('maniitsoq/appControl').set({ active: !disabling, updatedAt: Date.now() })
+      .then(function () { alert(disabling ? 'App disabled for all users.' : 'App re-enabled for all users.'); })
+      .catch(function (err) { alert('Failed to change killswitch: ' + err.message); });
+  };
+
   function updateEditorUI() {
     document.getElementById("editor-badge").classList.toggle("visible", isMasterEditor);
     document.getElementById("add-house-controls").classList.toggle("visible", isMasterEditor);
     if (!isMasterEditor && isDrawingRoof) {
       cancelRoofDraw();
+    }
+    updateKillswitchButton();
+    if (isMasterEditor && licenseLocked) {
+      // Owner device is never locked out (so the killswitch can be flipped back).
+      setLicenseLocked(false);
+      try { db.goOnline(); } catch (e) { /* db not ready yet */ }
     }
   }
 
@@ -650,6 +813,22 @@
   firebase.initializeApp(firebaseConfig);
   const db = firebase.database();
   const rootRef = db.ref("maniitsoq");
+
+  // Owner killswitch: live flag + connection heartbeat for the offline grace check
+  db.ref('.info/connected').on('value', function (snap) {
+    fbConnected = !!snap.val();
+    if (fbConnected && licenseState === 'active') stampLicenseVerified();
+  });
+  db.ref('maniitsoq/appControl').on('value', function (snap) {
+    handleLicenseValue(snap.val());
+  }, function (err) {
+    console.error('License (killswitch) check failed:', err);
+  });
+  setInterval(function () {
+    if (fbConnected && licenseState === 'active') stampLicenseVerified();
+    checkLicenseGrace();
+  }, 60000);
+  if (!navigator.onLine) checkLicenseGrace();
 
   // Public reads need no sign-in (rules: ".read": true). Only the master
   // email account signs in, and the database rules check that account's
@@ -737,25 +916,97 @@
     updateInterval: 400
   });
 
+  // ---------------------------------------------------------------
+  // Offline basemaps: plain XYZ tile layers over virtual same-origin URLs
+  // (tiles/aerial/{z}/{x}/{y}.jpg, tiles/tech/{z}/{x}/{y}.png). sw.js
+  // translates these to NunaGIS Esri exports and serves them from the
+  // downloaded tile cache when offline. Zoom 12-17 is stored; beyond that
+  // Leaflet upscales the z17 tiles (maxNativeZoom) so zoom still works.
+  // ---------------------------------------------------------------
+  const TILE_CACHE_AERIAL = 'maniitsoq-tiles-aerial-v1';
+  const TILE_CACHE_TECH = 'maniitsoq-tiles-tech-v1';
+  const BLANK_TILE_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
+  const offlineAerialLayer = L.tileLayer('tiles/aerial/{z}/{x}/{y}.jpg', {
+    maxNativeZoom: 17,
+    maxZoom: 18,
+    errorTileUrl: BLANK_TILE_URL,
+    attribution: '&copy; Asiaq, Greenland Survey (Ortofoto &amp; Teknisk Grundkort, 2026)'
+  });
+  const offlineTechLayer = L.tileLayer('tiles/tech/{z}/{x}/{y}.png', {
+    maxNativeZoom: 17,
+    maxZoom: 18,
+    errorTileUrl: BLANK_TILE_URL,
+    attribution: '&copy; Asiaq, Greenland Survey (Teknisk Grundkort, 2026)'
+  });
+
+  // Tile range of the building-data bbox at a given zoom (same bbox used for queries below)
+  function tileRangeForZoom(z) {
+    const b = { west: -53.05, south: 65.37, east: -52.78, north: 65.46 };
+    const n = Math.pow(2, z);
+    const toTileX = lon => Math.floor((lon + 180) / 360 * n);
+    const toTileY = lat => {
+      const r = lat * Math.PI / 180;
+      return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n);
+    };
+    return { x0: toTileX(b.west), x1: toTileX(b.east), y0: toTileY(b.north), y1: toTileY(b.south) };
+  }
+
+  function useOfflineTiles() {
+    return forcedOffline || !navigator.onLine;
+  }
+
   let currentBasemap = 'aerial';
-  nunagisAerialLayer.addTo(map);
+
+  function applyBasemap() {
+    [nunagisAerialLayer, nunagisTechnicalLayer, offlineAerialLayer, offlineTechLayer].forEach(function (layer) {
+      if (map.hasLayer(layer)) map.removeLayer(layer);
+    });
+    const offline = useOfflineTiles();
+    let layer;
+    if (offline) {
+      layer = currentBasemap === 'aerial' ? offlineAerialLayer : offlineTechLayer;
+    } else {
+      layer = currentBasemap === 'aerial' ? nunagisAerialLayer : nunagisTechnicalLayer;
+    }
+    layer.addTo(map);
+    if (layer.bringToBack) layer.bringToBack();
+
+    document.getElementById('basemap-map-btn').classList.toggle('active', currentBasemap === 'map');
+    document.getElementById('basemap-aerial-btn').classList.toggle('active', currentBasemap === 'aerial');
+  }
 
   window.setBasemap = function (type) {
-    if (type === currentBasemap) return;
+    if (type !== 'map' && type !== 'aerial') return;
     currentBasemap = type;
+    applyBasemap();
+  };
 
-    if (type === 'map') {
-      map.removeLayer(nunagisAerialLayer);
-      nunagisTechnicalLayer.addTo(map);
-      nunagisTechnicalLayer.bringToBack();
+  // Swap basemap automatically when the device loses/regains connection
+  window.addEventListener('offline', applyBasemap);
+  window.addEventListener('online', applyBasemap);
+
+  applyBasemap();
+
+  // "Use saved map" toggle: force saved tiles + data and cut live sync
+  // (db.goOffline queues master edits until reconnected). Tap again to resume.
+  function updateOfflineModeButton() {
+    const btn = document.getElementById('offline-mode-btn');
+    if (btn) btn.innerHTML = forcedOffline ? '&#10003; Saved map ON' : 'Use saved map';
+  }
+
+  window.toggleForcedOffline = function () {
+    if (licenseLocked && !isMasterEditor) return;
+    forcedOffline = !forcedOffline;
+    updateOfflineModeButton();
+    if (forcedOffline) {
+      try { db.goOffline(); } catch (e) { /* db not ready yet */ }
+      statusBox.textContent = 'Saved-map mode ON: using saved tiles & data, live sync paused.';
     } else {
-      map.removeLayer(nunagisTechnicalLayer);
-      nunagisAerialLayer.addTo(map);
-      nunagisAerialLayer.bringToBack();
+      try { db.goOnline(); } catch (e) { /* db not ready yet */ }
+      statusBox.textContent = 'Back online: live sync resumed.';
     }
-
-    document.getElementById('basemap-map-btn').classList.toggle('active', type === 'map');
-    document.getElementById('basemap-aerial-btn').classList.toggle('active', type === 'aerial');
+    applyBasemap();
   };
 
   const statusBox = document.getElementById('status');
@@ -1392,27 +1643,30 @@
     return opt ? opt.label : 'Not yet set';
   }
 
+  // SPEED OPT 6: address matching used to run for every building eagerly
+  // when the GeoJSON layer was built (an O(buildings × addresses) pass
+  // blocking the main thread right as the data loaded). Now it's computed
+  // once, lazily — the first time a popup is opened or search needs it —
+  // and cached on the feature so later uses are free.
+  function ensureHouseNumbersHtml(feature) {
+    if (feature._houseNumbersHtml !== undefined) return feature._houseNumbersHtml;
+    if (feature._isCustom || !feature.geometry) {
+      feature._houseNumbersHtml = '<em>No street address found nearby</em>';
+    } else {
+      const center = approximateCenter(feature.geometry);
+      const houseNumbers = findHouseNumbersForBuilding(center, latestAddressFeatures);
+      feature._houseNumbersHtml = houseNumbers.length
+        ? houseNumbers.map(h => '&bull; ' + h).join('<br>')
+        : '<em>No street address found nearby</em>';
+    }
+    return feature._houseNumbersHtml;
+  }
+
   function buildPopupHtml(feature, buildingKey) {
     const bNr = feature.properties.B_nummer || '(no B-nr)';
     const type = feature.properties.bygningstype || '';
 
-    // SPEED OPT 6: this used to run for every building eagerly when the
-    // GeoJSON layer was built (an O(buildings × addresses) pass blocking
-    // the main thread right as the data loaded). Now it's computed once,
-    // lazily, the first time this building's popup is actually opened, and
-    // the result is cached on the feature so later opens are free.
-    if (feature._houseNumbersHtml === undefined) {
-      if (feature._isCustom || !feature.geometry) {
-        feature._houseNumbersHtml = '<em>No street address found nearby</em>';
-      } else {
-        const center = approximateCenter(feature.geometry);
-        const houseNumbers = findHouseNumbersForBuilding(center, latestAddressFeatures);
-        feature._houseNumbersHtml = houseNumbers.length
-          ? houseNumbers.map(h => '&bull; ' + h).join('<br>')
-          : '<em>No street address found nearby</em>';
-      }
-    }
-    const houseNumbersHtml = feature._houseNumbersHtml;
+    const houseNumbersHtml = ensureHouseNumbersHtml(feature);
 
     const modeConfig = MODES[currentMode];
     const otherModeKeys = Object.keys(MODES).filter(function (m) { return m !== currentMode; });
@@ -1457,6 +1711,25 @@
 
   renderLegend();
 
+  // Building/address GeoJSON is saved to Cache Storage on every successful
+  // load (the service worker also network-first caches these URLs), so the
+  // map still shows all buildings when opened offline. The Refresh button
+  // bypasses the HTTP cache to force a fresh copy.
+  const DATA_CACHE_NAME = 'maniitsoq-data-v1';
+
+  function readCachedLayer(url, label, why) {
+    return caches.open(DATA_CACHE_NAME)
+      .then(cache => cache.match(url))
+      .then(resp => {
+        if (!resp) return { features: [] };
+        return resp.json().then(data => {
+          console.log(label + ': using saved offline data (' + why + ')');
+          return data;
+        });
+      })
+      .catch(() => ({ features: [] }));
+  }
+
   function fetchLayer(url, label, bypassCache = false) {
     const fetchOpts = bypassCache ? { cache: 'reload' } : {};
     return fetch(url, fetchOpts)
@@ -1464,13 +1737,22 @@
         if (!response.ok) {
           const bodyText = await response.text().catch(() => '(no body)');
           console.error(label + ' request failed with status ' + response.status + ':', bodyText);
-          return { features: [] };
+          return readCachedLayer(url, label, 'HTTP ' + response.status);
         }
-        return response.json();
+        const data = await response.json();
+        if (window.caches) {
+          try {
+            const cache = await caches.open(DATA_CACHE_NAME);
+            await cache.put(url, new Response(JSON.stringify(data), {
+              headers: { 'Content-Type': 'application/geo+json' }
+            }));
+          } catch (e) { /* caching is best-effort */ }
+        }
+        return data;
       })
       .catch(err => {
         console.error(label + ' request error:', err);
-        return { features: [] };
+        return readCachedLayer(url, label, 'network error');
       });
   }
 
@@ -1486,16 +1768,23 @@
         latestAddressFeatures = addresses;
 
         statusBox.textContent =
-          buildings.length + ' buildings, ' + addresses.length + ' address points loaded (Live Sync)';
+          buildings.length + ' buildings, ' + addresses.length + ' address points loaded ' +
+          (navigator.onLine && !useOfflineTiles() ? '(Live Sync)' : '(saved offline data)');
 
         if (buildings.length === 0) {
-          statusBox.textContent += ' — server unreachable, try refreshing';
+          statusBox.textContent += ' — server unreachable and no saved data yet; connect once and refresh';
           return;
         }
 
         if (officialGeoJsonLayer) {
           activeLabelLayers.clear();
           map.removeLayer(officialGeoJsonLayer);
+          // Drop stale official-building entries so Refresh cannot leave
+          // references to removed layers behind (custom houses are kept).
+          Object.keys(buildingLayersByKey).forEach(function (key) {
+            const layer = buildingLayersByKey[key];
+            if (!(layer.feature && layer.feature._isCustom)) delete buildingLayersByKey[key];
+          });
         }
 
         function getBuildingKey(feature) {
@@ -1593,7 +1882,9 @@
       const props = (layer.feature && layer.feature.properties) || {};
       const bNr = String(props.B_nummer || '').trim();
       const bNrNorm = bNr.toLowerCase().replace(/^b[-\s]?/, '');
-      const addrPlain = (layer.feature && layer.feature._houseNumbersHtml || '')
+      // ensureHouseNumbersHtml computes + caches on first use, so street
+      // search also works for buildings whose popup was never opened.
+      const addrPlain = (layer.feature ? ensureHouseNumbersHtml(layer.feature) : '')
         .replace(/<[^>]*>/g, ' ')
         .replace(/&bull;/g, '')
         .replace(/No street address.*/i, '')
@@ -1642,6 +1933,128 @@
       searchResultsEl.style.display = 'none';
     }
   });
+
+  // ---------------------------------------------------------------
+  // Offline map download ("Save offline map" button)
+  //
+  // Fetches every zoom 12-17 XYZ tile (both basemaps) over the
+  // building-data bbox through the service worker, which translates each
+  // virtual tile URL to a NunaGIS export and stores it in Cache Storage.
+  // Roughly 10,600 tiles per basemap (~50-80 MB total). Resumable:
+  // already-saved tiles are skipped, so tapping the button again after a
+  // failure/interruption only fetches what is missing.
+  // ---------------------------------------------------------------
+  function offlineTileUrls() {
+    const urls = [];
+    const modes = [{ name: 'aerial', ext: 'jpg' }, { name: 'tech', ext: 'png' }];
+    for (const mode of modes) {
+      for (let z = 12; z <= 17; z++) {
+        const r = tileRangeForZoom(z);
+        for (let y = r.y0; y <= r.y1; y++) {
+          for (let x = r.x0; x <= r.x1; x++) {
+            urls.push('tiles/' + mode.name + '/' + z + '/' + x + '/' + y + '.' + mode.ext);
+          }
+        }
+      }
+    }
+    return urls;
+  }
+
+  function updateOfflineDownloadButton() {
+    const btn = document.getElementById('offline-download-btn');
+    if (!btn || isDownloadingTiles) return;
+    let saved = false;
+    try { saved = !!localStorage.getItem('maniitsoq-offline-tiles-complete'); } catch (e) { /* ignore */ }
+    btn.innerHTML = saved ? '&#10003; Offline map saved' : '&#11015; Save offline map';
+  }
+
+  window.downloadOfflineTiles = async function () {
+    const btn = document.getElementById('offline-download-btn');
+    if (isDownloadingTiles) return;
+    if (licenseLocked && !isMasterEditor) return;
+    if (!navigator.onLine) {
+      alert('You appear to be offline. Connect to the internet (Wi-Fi recommended) once, then tap "Save offline map" again.');
+      return;
+    }
+    if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller || !window.caches) {
+      alert('Offline storage is not ready yet on this device. Reload the page once while online, then tap "Save offline map" again.');
+      return;
+    }
+    if (!confirm('Download the offline map for Maniitsoq?\n\nZoom 12-17, both Aerial and Map basemaps.\nThis is roughly 50-80 MB — Wi-Fi recommended.\nYou can close/reopen the app afterwards; tapping again resumes if it is interrupted.')) {
+      return;
+    }
+
+    const urls = offlineTileUrls();
+    const total = urls.length;
+    const aerialCache = await caches.open(TILE_CACHE_AERIAL);
+    const techCache = await caches.open(TILE_CACHE_TECH);
+    try { await navigator.storage.persist(); } catch (e) { /* best-effort: eviction protection */ }
+
+    let done = 0, failed = 0, next = 0, lastUi = 0;
+    isDownloadingTiles = true;
+    btn.disabled = true;
+
+    function ui() {
+      const processed = done + failed;
+      const pct = Math.round(processed / total * 100);
+      btn.textContent = 'Saving offline map ' + pct + '%';
+      statusBox.textContent = 'Saving offline map… ' + pct + '% (' + processed + '/' + total + ' tiles)';
+    }
+    ui();
+
+    async function worker() {
+      while (next < total) {
+        const url = urls[next++];
+        const cache = url.indexOf('/tech/') !== -1 ? techCache : aerialCache;
+        const existing = await cache.match(url).catch(() => null);
+        if (existing) {
+          done++;
+        } else {
+          let ok = false;
+          for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+            try {
+              const resp = await fetch(url);
+              ok = resp.ok;
+              if (resp.body) resp.body.cancel().catch(() => {});
+            } catch (e) {
+              ok = false;
+            }
+            if (!ok) await new Promise(res => setTimeout(res, 800 * (attempt + 1)));
+          }
+          if (ok) done++; else failed++;
+        }
+        const now = Date.now();
+        if (now - lastUi > 300 || done + failed === total) { lastUi = now; ui(); }
+      }
+    }
+
+    try {
+      await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
+      if (failed === 0) {
+        try { localStorage.setItem('maniitsoq-offline-tiles-complete', JSON.stringify({ at: Date.now(), total: total })); } catch (e) { /* ignore */ }
+        statusBox.textContent = 'Offline map saved (' + total + ' tiles). Test it with airplane mode or the "Use saved map" button.';
+      } else {
+        statusBox.textContent = 'Offline map incomplete: ' + done + ' saved, ' + failed + ' failed. Tap "Save offline map" again to resume.';
+      }
+    } finally {
+      isDownloadingTiles = false;
+      btn.disabled = false;
+      updateOfflineDownloadButton();
+      if (failed > 0) btn.textContent = '&#11015; Resume offline download';
+    }
+  };
+
+  updateOfflineDownloadButton();
+
+  // Register the service worker (app-shell cache + offline tiles/data).
+  // Note: service workers need HTTPS (or localhost) and do not run from file://.
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').catch(function (err) {
+        console.log('Service worker registration failed (offline map unavailable):', err.message);
+      });
+    });
+  }
 </script>
 
 </body>
