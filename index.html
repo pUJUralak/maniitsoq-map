@@ -1027,7 +1027,7 @@
   // downloaded tile cache when offline. Zoom 12-17 is stored; beyond that
   // Leaflet upscales the z17 tiles (maxNativeZoom) so zoom still works.
   // ---------------------------------------------------------------
-  const TILE_CACHE_TECH = 'maniitsoq-tiles-tech-v2';
+  const TILE_CACHE_TECH = 'maniitsoq-tiles-tech-v3';
   const BLANK_TILE_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 
   const offlineTechLayer = L.tileLayer('tiles/tech/{z}/{x}/{y}.png', {
@@ -1037,9 +1037,14 @@
     attribution: '&copy; Asiaq, Greenland Survey (Teknisk Grundkort, 2026)'
   });
 
-  // Tile range of the building-data bbox at a given zoom (same bbox used for queries below)
+  // Tile range of the CITY download area at a given zoom. All 928 buildings
+  // lie within lon -52.955..-52.881 / lat 65.407..65.435, so this box
+  // (with ~1-1.5 km context margin) covers the whole town in ~3,200 tiles
+  // instead of ~10,600 for the full data bbox (mostly empty mountain/sea).
+  // The buildings query and map bounds are unchanged — only the offline
+  // tile download is limited to the city area.
   function tileRangeForZoom(z) {
-    const b = { west: -53.05, south: 65.37, east: -52.78, north: 65.46 };
+    const b = { west: -52.985, south: 65.395, east: -52.845, north: 65.445 };
     const n = Math.pow(2, z);
     const toTileX = lon => Math.floor((lon + 180) / 360 * n);
     const toTileY = lat => {
@@ -2059,7 +2064,7 @@
   // Fetches every zoom 12-17 XYZ tile (both basemaps) over the
   // building-data bbox through the service worker, which translates each
   // virtual tile URL to a NunaGIS export and stores it in Cache Storage.
-  // Roughly 10,600 tiles (~30-40 MB with supersampled low-zoom tech tiles). Resumable:
+  // Roughly 3,200 city-area tiles (~10-15 MB with supersampled low-zoom tech tiles). Resumable:
   // already-saved tiles are skipped, so tapping the button again after a
   // failure/interruption only fetches what is missing.
   // ---------------------------------------------------------------
@@ -2085,7 +2090,7 @@
     const btn = document.getElementById('offline-download-btn');
     if (!btn || isDownloadingTiles) return;
     let saved = false;
-    try { saved = !!localStorage.getItem('maniitsoq-offline-tiles-complete'); } catch (e) { /* ignore */ }
+    try { saved = !!localStorage.getItem('maniitsoq-offline-tiles-complete-v3'); } catch (e) { /* ignore */ }
     btn.innerHTML = saved ? '&#10003; Offline map saved' : '&#11015; Save offline map';
   }
 
@@ -2101,7 +2106,7 @@
       alert('Offline storage is not ready yet on this device. Reload the page once while online, then tap "Save offline map" again.');
       return;
     }
-    if (!confirm('Download the offline map for Maniitsoq?\n\nZoom 12-17, Map basemap only (Aerial is online-only).\nThis is roughly 30-40 MB — Wi-Fi recommended.\nYou can close/reopen the app afterwards; tapping again resumes if it is interrupted.')) {
+    if (!confirm('Download the offline map for Maniitsoq city area?\n\nZoom 12-17, Map basemap only (Aerial is online-only).\nCovers the town and ~1 km around it, not the empty surrounding mountains.\nThis is roughly 10-15 MB — Wi-Fi recommended.\nYou can close/reopen the app afterwards; tapping again resumes if it is interrupted.')) {
       return;
     }
 
@@ -2160,7 +2165,7 @@
       const savedCount = (await techCache.keys()).length;
       if (failed === 0 && savedCount >= total) {
         downloadComplete = true;
-        try { localStorage.setItem('maniitsoq-offline-tiles-complete', JSON.stringify({ at: Date.now(), total: total })); } catch (e) { /* ignore */ }
+        try { localStorage.setItem('maniitsoq-offline-tiles-complete-v3', JSON.stringify({ at: Date.now(), total: total })); } catch (e) { /* ignore */ }
         statusBox.textContent = 'Offline map saved (' + savedCount + ' tiles on device). Test it with airplane mode or the "Use saved map" button.';
       } else {
         statusBox.textContent = 'Offline map incomplete: ' + done + ' fetched, ' + failed + ' failed, ' + savedCount + ' tiles stored on device. Tap the button again to resume — missing zooms will be fetched.';

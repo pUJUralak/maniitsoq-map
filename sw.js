@@ -13,10 +13,10 @@
 // so phones pick up the new shell. Tile caches intentionally keep their
 // own names so a shell update never deletes a downloaded offline map.
 
-const SHELL_CACHE = 'maniitsoq-shell-v6';
+const SHELL_CACHE = 'maniitsoq-shell-v7';
 const DATA_CACHE = 'maniitsoq-data-v1';
 const TILE_AERIAL_CACHE = 'maniitsoq-tiles-aerial-v1';
-const TILE_TECH_CACHE = 'maniitsoq-tiles-tech-v2';
+const TILE_TECH_CACHE = 'maniitsoq-tiles-tech-v3';
 // Aerial tile cache intentionally NOT kept: Aerial is reverted to the
 // online Esri layer, so on update the old downloaded aerial tiles are
 // deleted and their phone storage is freed automatically.
