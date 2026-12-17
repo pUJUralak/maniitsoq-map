@@ -2,7 +2,7 @@
 // cache + offline basemap tiles (zoom 12-17, Maniitsoq area).
 //
 // Offline tiles are requested by the page as ordinary XYZ tile URLs:
-//   tiles/aerial/{z}/{x}/{y}.jpg   tiles/tech/{z}/{x}/{y}.png
+//   tiles/tech/{z}/{x}/{y}.png   (Aerial uses the online Esri layer directly)
 // This worker translates each one to a NunaGIS Esri export request for
 // exactly that tile (bbox in EPSG:3857), caches the image, and serves it
 // from Cache Storage when the device is offline. The "Save offline map"
@@ -13,11 +13,14 @@
 // so phones pick up the new shell. Tile caches intentionally keep their
 // own names so a shell update never deletes a downloaded offline map.
 
-const SHELL_CACHE = 'maniitsoq-shell-v5';
+const SHELL_CACHE = 'maniitsoq-shell-v6';
 const DATA_CACHE = 'maniitsoq-data-v1';
 const TILE_AERIAL_CACHE = 'maniitsoq-tiles-aerial-v1';
 const TILE_TECH_CACHE = 'maniitsoq-tiles-tech-v2';
-const KEEP_CACHES = [SHELL_CACHE, DATA_CACHE, TILE_AERIAL_CACHE, TILE_TECH_CACHE];
+// Aerial tile cache intentionally NOT kept: Aerial is reverted to the
+// online Esri layer, so on update the old downloaded aerial tiles are
+// deleted and their phone storage is freed automatically.
+const KEEP_CACHES = [SHELL_CACHE, DATA_CACHE, TILE_TECH_CACHE];
 
 const PRECACHE_URLS = [
   './',
@@ -118,6 +121,13 @@ self.addEventListener('fetch', (event) => {
   const host = url.hostname;
   if (host.includes('firebasedatabase.app') || host.includes('firebaseio.com') ||
       host.includes('identitytoolkit.googleapis.com') || host === 'www.googleapis.com') {
+    return;
+  }
+
+  // Aerial (and any direct Esri export) goes straight to the network,
+  // exactly as before offline support existed: never cache-first these
+  // viewport-sized export images, whose URLs differ only by query string.
+  if (host === 'kort.nunagis.gl' && (url.pathname.endsWith('/exportImage') || url.pathname.endsWith('/export'))) {
     return;
   }
 

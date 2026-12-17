@@ -1022,21 +1022,14 @@
 
   // ---------------------------------------------------------------
   // Offline basemaps: plain XYZ tile layers over virtual same-origin URLs
-  // (tiles/aerial/{z}/{x}/{y}.jpg, tiles/tech/{z}/{x}/{y}.png). sw.js
+  // (tiles/tech/{z}/{x}/{y}.png; Aerial uses the original Esri layer only). sw.js
   // translates these to NunaGIS Esri exports and serves them from the
   // downloaded tile cache when offline. Zoom 12-17 is stored; beyond that
   // Leaflet upscales the z17 tiles (maxNativeZoom) so zoom still works.
   // ---------------------------------------------------------------
-  const TILE_CACHE_AERIAL = 'maniitsoq-tiles-aerial-v1';
   const TILE_CACHE_TECH = 'maniitsoq-tiles-tech-v2';
   const BLANK_TILE_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 
-  const offlineAerialLayer = L.tileLayer('tiles/aerial/{z}/{x}/{y}.jpg', {
-    maxNativeZoom: 17,
-    maxZoom: 18,
-    errorTileUrl: BLANK_TILE_URL,
-    attribution: '&copy; Asiaq, Greenland Survey (Ortofoto &amp; Teknisk Grundkort, 2026)'
-  });
   const offlineTechLayer = L.tileLayer('tiles/tech/{z}/{x}/{y}.png', {
     maxNativeZoom: 17,
     maxZoom: 18,
@@ -1063,16 +1056,16 @@
   let currentBasemap = 'aerial';
 
   function applyBasemap() {
-    [nunagisAerialLayer, nunagisTechnicalLayer, offlineAerialLayer, offlineTechLayer].forEach(function (layer) {
+    [nunagisAerialLayer, nunagisTechnicalLayer, offlineTechLayer].forEach(function (layer) {
       if (map.hasLayer(layer)) map.removeLayer(layer);
     });
     const offline = useOfflineTiles();
     let layer;
-    if (offline) {
-      layer = currentBasemap === 'aerial' ? offlineAerialLayer : offlineTechLayer;
-    } else if (currentBasemap === 'aerial') {
+    if (currentBasemap === 'aerial') {
+      // Aerial is reverted to the original pre-offline implementation:
+      // always the Esri image layer, in every mode (online and saved).
       layer = nunagisAerialLayer;
-    } else if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+    } else if (offline || ('serviceWorker' in navigator && navigator.serviceWorker.controller)) {
       // Prefer the XYZ tech tiles (served online or from cache by sw.js):
       // at low zooms they are supersampled detailed renders, unlike the
       // Esri dynamic layer's generalized low-zoom rendering which makes
@@ -1674,11 +1667,7 @@
     db.ref('maniitsoq/customHouses/' + houseId).remove();
   };
 
-  // In Aerial mode the orthofoto roofs are inherently displaced from the
-  // true vector footprints on steep terrain, so let the photo show through
-  // the tint instead of hiding it behind a near-opaque fill.
   function fillOpacityFor(isCustom) {
-    if (currentBasemap === 'aerial') return isCustom ? 0.75 : 0.6;
     return isCustom ? 0.9 : 0.85;
   }
 
@@ -2070,13 +2059,13 @@
   // Fetches every zoom 12-17 XYZ tile (both basemaps) over the
   // building-data bbox through the service worker, which translates each
   // virtual tile URL to a NunaGIS export and stores it in Cache Storage.
-  // Roughly 10,600 tiles per basemap (~50-80 MB total). Resumable:
+  // Roughly 10,600 tiles (~30-40 MB with supersampled low-zoom tech tiles). Resumable:
   // already-saved tiles are skipped, so tapping the button again after a
   // failure/interruption only fetches what is missing.
   // ---------------------------------------------------------------
   function offlineTileUrls() {
     const urls = [];
-    const modes = [{ name: 'aerial', ext: 'jpg' }, { name: 'tech', ext: 'png' }];
+    const modes = [{ name: 'tech', ext: 'png' }]; // Map basemap only (Aerial reverted to online Esri layer)
     // Deepest zoom first: if the download is interrupted, the tiles people
     // zoom to (z17/z16) are already saved instead of only distant zooms.
     for (const mode of modes) {
@@ -2112,13 +2101,12 @@
       alert('Offline storage is not ready yet on this device. Reload the page once while online, then tap "Save offline map" again.');
       return;
     }
-    if (!confirm('Download the offline map for Maniitsoq?\n\nZoom 12-17, both Aerial and Map basemaps.\nThis is roughly 50-80 MB — Wi-Fi recommended.\nYou can close/reopen the app afterwards; tapping again resumes if it is interrupted.')) {
+    if (!confirm('Download the offline map for Maniitsoq?\n\nZoom 12-17, Map basemap only (Aerial is online-only).\nThis is roughly 30-40 MB — Wi-Fi recommended.\nYou can close/reopen the app afterwards; tapping again resumes if it is interrupted.')) {
       return;
     }
 
     const urls = offlineTileUrls();
     const total = urls.length;
-    const aerialCache = await caches.open(TILE_CACHE_AERIAL);
     const techCache = await caches.open(TILE_CACHE_TECH);
     try { await navigator.storage.persist(); } catch (e) { /* best-effort: eviction protection */ }
 
@@ -2137,7 +2125,7 @@
     async function worker() {
       while (next < total) {
         const url = urls[next++];
-        const cache = url.indexOf('/tech/') !== -1 ? techCache : aerialCache;
+        const cache = techCache;
         const existing = await cache.match(url).catch(() => null);
         if (existing) {
           done++;
@@ -2169,7 +2157,7 @@
       await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
       // Verify against what is actually in the tile caches before claiming
       // success (guards against tiles whose cache write silently failed).
-      const savedCount = (await aerialCache.keys()).length + (await techCache.keys()).length;
+      const savedCount = (await techCache.keys()).length;
       if (failed === 0 && savedCount >= total) {
         downloadComplete = true;
         try { localStorage.setItem('maniitsoq-offline-tiles-complete', JSON.stringify({ at: Date.now(), total: total })); } catch (e) { /* ignore */ }
