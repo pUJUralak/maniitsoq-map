@@ -566,19 +566,32 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    align-items: flex-start;
-    width: min(340px, calc(100% - 60px));
+    align-items: stretch;
+    /* One uniform block width: basemap switch, action buttons and search
+       all share the same left AND right edges (no ragged wrapped rows). */
+    width: min(300px, calc(100% - 60px));
   }
   #map-controls > * {
     position: static;
     flex: 0 0 auto;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  #basemap-switch {
+    display: flex;
+  }
+  #basemap-switch button {
+    flex: 1 1 0;
   }
   #map-actions-row {
-    width: 100%;
+    max-width: 100%;
+  }
+  #map-actions-row .action-pill-btn {
+    flex: 1 1 auto;
+    text-align: center;
   }
   #search-box {
-    width: 230px;
-    max-width: 100%;
     right: auto;
   }
 
@@ -599,10 +612,14 @@
       padding: 1px 4px;
     }
     #map-controls {
-      width: calc(100% - 60px);
+      width: min(300px, calc(100% - 60px));
     }
     #search-box {
       width: 100%;
+    }
+    /* Keep "+ Add House" clear of the two-line status box on phones */
+    #add-house-controls {
+      bottom: calc(68px + env(safe-area-inset-bottom));
     }
     .action-pill-btn {
       padding: 5px 7px;
@@ -668,6 +685,7 @@
   <button id="offline-mode-btn" class="action-pill-btn" onclick="toggleForcedOffline()">Use saved map</button>
   <button id="offline-download-btn" class="action-pill-btn" onclick="downloadOfflineTiles()">&#11015; Save offline map</button>
   <button id="killswitch-btn" class="action-pill-btn" style="display:none;background:#ffebee;color:#b71c1c;border-color:#e57373;" onclick="toggleKillswitch()">&#9940; Disable app</button>
+
 </div>
 
 <!-- B-nr & Street Address Search Bar -->
@@ -830,7 +848,7 @@
     if (!btn) return;
     btn.style.display = isMasterEditor ? 'inline-block' : 'none';
     const disabled = licenseState === 'disabled';
-    btn.innerHTML = disabled ? '&#9654; Re-enable app' : '&#9940; Disable app (killswitch)';
+    btn.innerHTML = disabled ? '&#9654; Re-enable app' : '&#9940; Disable app';
     btn.title = disabled
       ? 'App is currently DISABLED for all users. Tap to re-enable.'
       : 'Disable Maniitsoq Map for all users (cuts live connection, keeps all code and saved data)';
@@ -1010,7 +1028,7 @@
   // Leaflet upscales the z17 tiles (maxNativeZoom) so zoom still works.
   // ---------------------------------------------------------------
   const TILE_CACHE_AERIAL = 'maniitsoq-tiles-aerial-v1';
-  const TILE_CACHE_TECH = 'maniitsoq-tiles-tech-v1';
+  const TILE_CACHE_TECH = 'maniitsoq-tiles-tech-v2';
   const BLANK_TILE_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 
   const offlineAerialLayer = L.tileLayer('tiles/aerial/{z}/{x}/{y}.jpg', {
@@ -1052,8 +1070,17 @@
     let layer;
     if (offline) {
       layer = currentBasemap === 'aerial' ? offlineAerialLayer : offlineTechLayer;
+    } else if (currentBasemap === 'aerial') {
+      layer = nunagisAerialLayer;
+    } else if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      // Prefer the XYZ tech tiles (served online or from cache by sw.js):
+      // at low zooms they are supersampled detailed renders, unlike the
+      // Esri dynamic layer's generalized low-zoom rendering which makes
+      // buildings look misaligned/floating in the water. The dynamic
+      // layer remains the fallback before the SW controls the page.
+      layer = offlineTechLayer;
     } else {
-      layer = currentBasemap === 'aerial' ? nunagisAerialLayer : nunagisTechnicalLayer;
+      layer = nunagisTechnicalLayer;
     }
     layer.addTo(map);
     if (layer.bringToBack) layer.bringToBack();
@@ -1071,6 +1098,11 @@
   // Swap basemap automatically when the device loses/regains connection
   window.addEventListener('offline', applyBasemap);
   window.addEventListener('online', applyBasemap);
+  // Once the service worker takes control, re-apply so the tech basemap
+  // switches from the Esri dynamic layer to the aligned XYZ tiles.
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('controllerchange', applyBasemap);
+  }
 
   applyBasemap();
 

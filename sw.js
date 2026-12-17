@@ -13,10 +13,10 @@
 // so phones pick up the new shell. Tile caches intentionally keep their
 // own names so a shell update never deletes a downloaded offline map.
 
-const SHELL_CACHE = 'maniitsoq-shell-v3';
+const SHELL_CACHE = 'maniitsoq-shell-v4';
 const DATA_CACHE = 'maniitsoq-data-v1';
 const TILE_AERIAL_CACHE = 'maniitsoq-tiles-aerial-v1';
-const TILE_TECH_CACHE = 'maniitsoq-tiles-tech-v1';
+const TILE_TECH_CACHE = 'maniitsoq-tiles-tech-v2';
 const KEEP_CACHES = [SHELL_CACHE, DATA_CACHE, TILE_AERIAL_CACHE, TILE_TECH_CACHE];
 
 const PRECACHE_URLS = [
@@ -47,8 +47,15 @@ function tileUpstreamUrl(mode, z, x, y) {
     return 'https://kort.nunagis.gl/refserver/rest/services/Ortofoto/Byortofotos/ImageServer/exportImage?bbox=' + bbox +
       '&bboxSR=3857&imageSR=3857&size=256,256&format=jpg&f=image';
   }
+  // Supersample low-zoom technical tiles: at z<=14 a plain 256px export
+  // makes ArcGIS render generalized coastline/roads (scale-dependent
+  // layers), so detailed building polygons appear to float in the water.
+  // Requesting 1024px (z<=13) / 512px (z14) for the same tile bbox makes
+  // the server render its detailed layers; Leaflet downscales the image
+  // to the 256px tile box, keeping the true coastline under the buildings.
+  const techSize = z <= 13 ? '1024,1024' : (z === 14 ? '512,512' : '256,256');
   return 'https://kort.nunagis.gl/refserver/rest/services/TekniskGrundkort/TekniskGrundkort/MapServer/export?bbox=' + bbox +
-    '&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=false&dpi=96&f=image';
+    '&bboxSR=3857&imageSR=3857&size=' + techSize + '&format=png32&transparent=false&dpi=96&f=image';
 }
 
 async function handleTile(request, mode, z, x, y) {
