@@ -1093,6 +1093,7 @@
     if (type !== 'map' && type !== 'aerial') return;
     currentBasemap = type;
     applyBasemap();
+    repaintAllBuildings(); // fill opacity differs between Aerial and Map
   };
 
   // Swap basemap automatically when the device loses/regains connection
@@ -1340,7 +1341,9 @@
 
   function syncVisibleLabels() {
     const zoom = map.getZoom();
-    if (zoom < LABEL_MIN_ZOOM) {
+    // Big Trash tab: no B-nr labels at all — its buildings (huts) are small
+    // and the labels covered the coloured fills entirely.
+    if (zoom < LABEL_MIN_ZOOM || currentMode === 'bigtrash') {
       if (activeLabelLayers.size > 0) {
         activeLabelLayers.forEach(layer => layer.unbindTooltip());
         activeLabelLayers.clear();
@@ -1610,7 +1613,7 @@
         color: '#333',
         weight: 1.5,
         fillColor: colorFor(houseId, currentMode),
-        fillOpacity: 0.9
+        fillOpacity: fillOpacityFor(true)
       }).addTo(map);
     } else {
       layer = L.circleMarker([houseObj.lat, houseObj.lng], {
@@ -1618,7 +1621,7 @@
         color: '#333',
         weight: 2,
         fillColor: colorFor(houseId, currentMode),
-        fillOpacity: 0.9
+        fillOpacity: fillOpacityFor(true)
       }).addTo(map);
     }
 
@@ -1671,9 +1674,17 @@
     db.ref('maniitsoq/customHouses/' + houseId).remove();
   };
 
+  // In Aerial mode the orthofoto roofs are inherently displaced from the
+  // true vector footprints on steep terrain, so let the photo show through
+  // the tint instead of hiding it behind a near-opaque fill.
+  function fillOpacityFor(isCustom) {
+    if (currentBasemap === 'aerial') return isCustom ? 0.75 : 0.6;
+    return isCustom ? 0.9 : 0.85;
+  }
+
   function repaintAllBuildings() {
     for (const [buildingKey, layer] of Object.entries(buildingLayersByKey)) {
-      const opacity = layer.feature && layer.feature._isCustom ? 0.9 : 0.85;
+      const opacity = fillOpacityFor(layer.feature && layer.feature._isCustom);
       layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: opacity });
       if (layer.isPopupOpen()) {
         layer.setPopupContent(buildPopupHtml(layer.feature, buildingKey));
@@ -1736,6 +1747,7 @@
 
     renderLegend();
     repaintAllBuildings();
+    syncVisibleLabels(); // re-evaluate labels (hidden entirely in Big Trash mode)
   };
 
   function setBuildingValue(buildingKey, val, layer) {
@@ -1746,7 +1758,7 @@
     } else {
       store[currentMode][buildingKey] = val;
     }
-    const opacity = layer.feature && layer.feature._isCustom ? 0.9 : 0.85;
+    const opacity = fillOpacityFor(layer.feature && layer.feature._isCustom);
     layer.setStyle({ fillColor: colorFor(buildingKey, currentMode), fillOpacity: opacity });
     layer.setPopupContent(buildPopupHtml(layer.feature, buildingKey));
 
@@ -1916,7 +1928,7 @@
               color: '#333',
               weight: 1,
               fillColor: colorFor(getBuildingKey(feature), currentMode),
-              fillOpacity: 0.85
+              fillOpacity: fillOpacityFor(false)
             };
           },
           onEachFeature: function (feature, layer) {

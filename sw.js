@@ -13,7 +13,7 @@
 // so phones pick up the new shell. Tile caches intentionally keep their
 // own names so a shell update never deletes a downloaded offline map.
 
-const SHELL_CACHE = 'maniitsoq-shell-v4';
+const SHELL_CACHE = 'maniitsoq-shell-v5';
 const DATA_CACHE = 'maniitsoq-data-v1';
 const TILE_AERIAL_CACHE = 'maniitsoq-tiles-aerial-v1';
 const TILE_TECH_CACHE = 'maniitsoq-tiles-tech-v2';
