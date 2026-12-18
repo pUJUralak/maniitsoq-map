@@ -617,19 +617,47 @@
     #search-box {
       width: 100%;
     }
-    /* Keep "+ Add House" clear of the two-line status box on phones */
+    /* Keep "+ Add House" clear of the (lifted) status box on phones */
     #add-house-controls {
-      bottom: calc(68px + env(safe-area-inset-bottom));
+      bottom: calc(112px + env(safe-area-inset-bottom));
     }
     .action-pill-btn {
       padding: 5px 7px;
       font-size: 11px;
     }
+    /* Asiaq attribution ("watermark"): solid readable strip along the very
+       bottom on phones. Leaflet's default is tiny and translucent over the
+       aerial imagery, and the status/legend boxes used to sit on top of it.
+       Esri-Leaflet additionally truncates long attributions on small maps
+       (.esri-truncated-attribution: nowrap + ellipsis + inline max-width),
+       which cut the Asiaq credit off mid-word on phones, so undo that here
+       and let the full credit wrap onto a second line if needed.
+       Status/legend below are lifted 48px to clear the (possibly 2-line)
+       strip. */
+    .leaflet-control-attribution,
+    .leaflet-control-attribution.esri-truncated-attribution {
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.4;
+      padding: 5px 8px calc(5px + env(safe-area-inset-bottom));
+      background: rgba(255, 255, 255, 0.9);
+      color: #1d3557;
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
+      /* !important beats the inline max-width Esri-Leaflet sets from JS */
+      max-width: calc(100vw - 20px) !important;
+      box-sizing: border-box;
+    }
+    .leaflet-control-attribution a {
+      color: #1d3557;
+    }
     /* Legend moves to bottom-right on phones so it cannot collide with the
-       search box / buttons column; status stays bottom-left, width-capped. */
+       search box / buttons column; status stays bottom-left, width-capped.
+       Both sit above the attribution strip instead of overlapping it. */
     #legend {
       top: auto;
-      bottom: calc(34px + env(safe-area-inset-bottom));
+      bottom: calc(48px + env(safe-area-inset-bottom));
       right: 10px;
       font-size: 11px;
       padding: 6px 8px;
@@ -647,6 +675,8 @@
       height: 10px;
     }
     #status {
+      /* Clear of the Asiaq attribution strip along the bottom edge */
+      bottom: calc(48px + env(safe-area-inset-bottom));
       max-width: 54vw;
       font-size: 11px;
     }
